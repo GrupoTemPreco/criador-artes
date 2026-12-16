@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, Library, Loader2, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, LayoutTemplate, Library, Loader2, Sparkles, Trash2, Upload } from 'lucide-react';
 import FotoItem from '../components/FotoItem.tsx';
 import PreviewArte from '../components/PreviewArte.tsx';
 import BibliotecaModal from '../components/BibliotecaModal.tsx';
@@ -69,6 +69,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const [salvas, setSalvas] = useState<ArteSalva[]>([]);
   const [arteAtual, setArteAtual] = useState(0);
   const [rascunhoLido, setRascunhoLido] = useState(false);
+  const [mostrarGuias, setMostrarGuias] = useState(true);
+  const [arrastandoArquivo, setArrastandoArquivo] = useState(false);
   const inputArquivos = useRef<HTMLInputElement>(null);
   const tirandoFundo = useRef(false);
   const identificando = useRef(false);
@@ -115,11 +117,19 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     if (layout) setPorArte((p) => Math.min(p, layout.max_produtos));
   }, [layout]);
 
+  /** Mudar a quantidade por arte remonta as posições: os ajustes manuais voltam ao lugar sugerido. */
+  function mudarQuantidade(n: number) {
+    if (n === porArte) return;
+    setPorArte(n);
+    setArteAtual(0);
+    setItens((l) => l.map((i) => ({ ...i, ajuste: ajusteZero() })));
+  }
+
   function trocarLayout(id: string) {
     setLayoutId(id);
     const l = layouts.find((x) => x.id === id);
     if (l) {
-      setPorArte(Math.min(l.config.produtosPadrao ?? l.max_produtos, l.max_produtos));
+      mudarQuantidade(Math.min(l.config.produtosPadrao ?? l.max_produtos, l.max_produtos));
       setValidade(textoValidade(l.config.validadeModelo ?? '', data));
     }
   }
@@ -206,6 +216,42 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     };
     window.addEventListener('paste', aoColar);
     return () => window.removeEventListener('paste', aoColar);
+  }, [ativo, adicionarArquivos]);
+
+  // arrastar arquivos para qualquer lugar da tela
+  useEffect(() => {
+    if (!ativo) return;
+    const temArquivo = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    let contador = 0;
+    const entrar = (e: DragEvent) => {
+      if (!temArquivo(e)) return;
+      contador++;
+      setArrastandoArquivo(true);
+    };
+    const sair = () => {
+      contador = Math.max(0, contador - 1);
+      if (!contador) setArrastandoArquivo(false);
+    };
+    const sobre = (e: DragEvent) => {
+      if (temArquivo(e)) e.preventDefault();
+    };
+    const soltar = (e: DragEvent) => {
+      if (!temArquivo(e)) return;
+      e.preventDefault();
+      contador = 0;
+      setArrastandoArquivo(false);
+      adicionarArquivos(Array.from(e.dataTransfer?.files ?? []));
+    };
+    window.addEventListener('dragenter', entrar);
+    window.addEventListener('dragleave', sair);
+    window.addEventListener('dragover', sobre);
+    window.addEventListener('drop', soltar);
+    return () => {
+      window.removeEventListener('dragenter', entrar);
+      window.removeEventListener('dragleave', sair);
+      window.removeEventListener('dragover', sobre);
+      window.removeEventListener('drop', soltar);
+    };
   }, [ativo, adicionarArquivos]);
 
   function adicionarDaBiblioteca(prods: Produto[]) {
@@ -297,7 +343,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                 <span className="rotulo">Produtos por arte</span>
                 <div className="flex gap-1">
                   {Array.from({ length: layout.max_produtos }, (_, i) => i + 1).map((n) => (
-                    <button key={n} onClick={() => setPorArte(n)} className={`btn btn-sm w-8 ${porArte === n ? 'btn-primario' : 'btn-secundario'}`}>{n}</button>
+                    <button key={n} onClick={() => mudarQuantidade(n)} className={`btn btn-sm w-8 ${porArte === n ? 'btn-primario' : 'btn-secundario'}`}>{n}</button>
                   ))}
                 </div>
               </div>
@@ -336,7 +382,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
             <button onClick={() => inputArquivos.current?.click()}
               className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-borda px-4 py-10 text-sm text-texto-suave hover:bg-superficie-hover">
               <ClipboardPaste size={22} />
-              <span><b className="text-texto">Ctrl+V</b> para colar a imagem copiada da internet, ou clique para enviar fotos.</span>
+              <span><b className="text-texto">Ctrl+V</b> para colar a imagem copiada da internet, arraste as fotos para cá ou clique para enviar.</span>
               <span className="text-xs text-texto-fraco">O fundo sai sozinho{usarIA ? ' e o nome é preenchido pela IA' : ''}. Você confere e coloca o preço.</span>
             </button>
           )}
@@ -388,6 +434,10 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
             <h2 className="mr-auto text-sm font-semibold">
               Arte {grupos.length ? `${atual + 1} de ${grupos.length}` : ''}
             </h2>
+            <label className={`chip cursor-pointer ${mostrarGuias ? 'chip-info' : ''} border-borda`} title="Mostra onde fica o produto, o nome, a descrição e o preço">
+              <input type="checkbox" className="accent-blue-500" checked={mostrarGuias} onChange={(e) => setMostrarGuias(e.target.checked)} />
+              <LayoutTemplate size={12} /> Guias
+            </label>
             <button disabled={!layout || !itens.length || !!salvando || ocupado || pendencias > 0} onClick={salvar} className="btn btn-sucesso">
               {salvando ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />}
               {salvando || 'Salvar e baixar tudo'}
@@ -404,6 +454,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
               <PreviewArte
                 key={atual}
                 layout={layout} itens={grupos[atual]} validade={validade} logos={logos} largura={largEditor}
+                mostrarGuias={mostrarGuias}
                 aoAjustar={(idx, ajuste) => mudar(grupos[atual][idx].chave, { ajuste })}
               />
               {grupos.length > 1 && (
@@ -426,6 +477,12 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
           )}
         </div>
       </aside>
+
+      {arrastandoArquivo && (
+        <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-500 bg-black/50">
+          <p className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white">Solte as fotos para adicionar</p>
+        </div>
+      )}
 
       {biblioteca && <BibliotecaModal aoFechar={() => setBiblioteca(false)} aoEscolher={(p) => { adicionarDaBiblioteca(p); setBiblioteca(false); }} />}
     </div>

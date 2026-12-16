@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { desenharArte, type Caixas, type DadosRender } from '../lib/render.ts';
+import { desenharArte, type Caixas, type DadosRender, type Linhas } from '../lib/render.ts';
+import { celulas } from '../lib/formato.ts';
 import { montarDados } from '../lib/arte.ts';
-import { DESLOC_ZERO, normalizarAjuste, type Ajuste, type ItemArte, type Layout, type Logo, type Parte } from '../lib/types.ts';
+import { DESLOC_ZERO, normalizarAjuste, type Ajuste, type ItemArte, type Layout, type Logo, type Parte, type Rect } from '../lib/types.ts';
 
 type Props = {
   layout: Layout;
@@ -12,8 +13,29 @@ type Props = {
   largura?: number;
   /** Sem isto, a prévia é só leitura. */
   aoAjustar?: (indice: number, ajuste: Ajuste) => void;
+  /** Mostra as áreas sugeridas (Produto, Nome, Descrição, Preço). */
+  mostrarGuias?: boolean;
   className?: string;
 };
+
+/** Gruda a caixa em linhas próximas (centro da arte, da área, das células e bordas das outras peças). */
+function grudar(r: Rect, alvosX: number[], alvosY: number[], tol: number) {
+  let dx = 0;
+  let dy = 0;
+  let melhorX = tol;
+  let melhorY = tol;
+  for (const ex of [r.x, r.x + r.w / 2, r.x + r.w])
+    for (const t of alvosX) if (Math.abs(t - ex) < melhorX) { melhorX = Math.abs(t - ex); dx = t - ex; }
+  for (const ey of [r.y, r.y + r.h / 2, r.y + r.h])
+    for (const t of alvosY) if (Math.abs(t - ey) < melhorY) { melhorY = Math.abs(t - ey); dy = t - ey; }
+  const f = { x: r.x + dx, y: r.y + dy, w: r.w, h: r.h };
+  const perto = (a: number, b: number) => Math.abs(a - b) < 0.6;
+  const linhas: Linhas = {
+    x: [...new Set(alvosX.filter((t) => [f.x, f.x + f.w / 2, f.x + f.w].some((e) => perto(e, t))))],
+    y: [...new Set(alvosY.filter((t) => [f.y, f.y + f.h / 2, f.y + f.h].some((e) => perto(e, t))))],
+  };
+  return { dx, dy, linhas };
+}
 
 type Sel = { item: number; parte: Parte } | null;
 
@@ -21,13 +43,14 @@ const NOMES: Record<Parte, string> = { foto: 'Foto', nome: 'Nome', descricao: 'D
 // ordem de clique: as partes pequenas por cima da foto
 const ORDEM_CLIQUE: Parte[] = ['obs', 'preco', 'nome', 'descricao', 'foto'];
 
-export default function PreviewArte({ layout, itens, validade, logos, largura = 320, aoAjustar, className = '' }: Props) {
+export default function PreviewArte({ layout, itens, validade, logos, largura = 320, aoAjustar, mostrarGuias, className = '' }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const caixas = useRef<Caixas>([]);
   const [base, setBase] = useState<Omit<DadosRender, 'itens' | 'validade'> | null>(null);
   const [erro, setErro] = useState('');
   const [sel, setSel] = useState<Sel>(null);
-  const arraste = useRef<{ x: number; y: number; base: Ajuste } | null>(null);
+  const arraste = useRef<{ x: number; y: number; base: Ajuste; caixa: Rect } | null>(null);
+  const [linhas, setLinhas] = useState<Linhas | null>(null);
 
   // só recarrega imagens quando o conjunto de fotos muda (não a cada arraste)
   const chaveFotos = useMemo(() => itens.map((i) => i.fotoUrl ?? '').join('|'), [itens]);
@@ -44,8 +67,10 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
 
   useEffect(() => {
     if (!base || !ref.current) return;
-    caixas.current = desenharArte(ref.current, { ...base, itens, validade, selecionado: aoAjustar ? sel : null });
-  }, [base, itens, validade, sel, aoAjustar]);
+    caixas.current = desenharArte(ref.current, {
+      ...base, itens, validade, selecionado: aoAjustar ? sel : null, mostrarGuias: !!aoAjustar && mostrarGuias, linhas,
+    });
+  }, [base, itens, validade, sel, aoAjustar, mostrarGuias, linhas]);
 
   useEffect(() => {
     if (sel && sel.item >= itens.length) setSel(null);
@@ -71,7 +96,8 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
     }
     setSel(achou);
     if (achou) {
-      arraste.current = { ...p, base: normalizarAjuste(itens[(achou as { item: number }).item].ajuste) };
+      const a = achou as { item: number; parte: Parte };
+      arraste.current = { ...p, base: normalizarAjuste(itens[a.item].ajuste), caixa: caixas.current[a.item][a.parte]! };
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
     }
   }
@@ -79,9 +105,32 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
   function aoMover(e: React.PointerEvent) {
     if (!arraste.current || !sel || !aoAjustar) return;
     const p = ponto(e);
-    const b = arraste.current.base;
+    const { base: b, caixa } = arraste.current;
+    let mx = p.x - arraste.current.x;
+    let my = p.y - arraste.current.y;
+    // alvos de alinhamento
+    const cfg = layout.config;
+    const alvosX = [layout.largura / 2, cfg.area.x, cfg.area.x + cfg.area.w, cfg.area.x + cfg.area.w / 2];
+    const alvosY = [cfg.area.y, cfg.area.y + cfg.area.h, cfg.area.y + cfg.area.h / 2];
+    for (const c of celulas(cfg.area, itens.length)) {
+      alvosX.push(c.x + c.w / 2);
+      alvosY.push(c.y + c.h / 2);
+    }
+    caixas.current.forEach((c, i) =>
+      (Object.keys(c) as Parte[]).forEach((parte) => {
+        const r = c[parte];
+        if (!r || (i === sel.item && parte === sel.parte)) return;
+        alvosX.push(r.x, r.x + r.w / 2, r.x + r.w);
+        alvosY.push(r.y, r.y + r.h / 2, r.y + r.h);
+      }),
+    );
+    const tol = 7 * (layout.largura / largura);
+    const g = e.altKey ? { dx: 0, dy: 0, linhas: null } : grudar({ ...caixa, x: caixa.x + mx, y: caixa.y + my }, alvosX, alvosY, tol);
+    mx += g.dx;
+    my += g.dy;
+    setLinhas(g.linhas && (g.linhas.x.length || g.linhas.y.length) ? g.linhas : null);
     const d = b[sel.parte];
-    aoAjustar(sel.item, { ...b, [sel.parte]: { ...d, dx: d.dx + p.x - arraste.current.x, dy: d.dy + p.y - arraste.current.y } });
+    aoAjustar(sel.item, { ...b, [sel.parte]: { ...d, dx: d.dx + mx, dy: d.dy + my } });
   }
 
   function aoTeclar(e: React.KeyboardEvent) {
@@ -110,7 +159,10 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
         className={`rounded-lg bg-white shadow-lg outline-none ${aoAjustar ? 'cursor-move touch-none focus-visible:ring-2 focus-visible:ring-blue-500' : ''}`}
         onPointerDown={aoApertar}
         onPointerMove={aoMover}
-        onPointerUp={() => (arraste.current = null)}
+        onPointerUp={() => {
+          arraste.current = null;
+          setLinhas(null);
+        }}
       />
       {aoAjustar && (
         <div className="cartao p-3 text-sm" style={{ width: largura }}>
@@ -135,7 +187,7 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
                 />
                 <span className="w-10 text-right tabular-nums">{Math.round(ajSel[sel.parte].s * 100)}%</span>
               </label>
-              <p className="mt-2 text-xs text-texto-fraco">Arraste na arte ou use as setas do teclado (Shift move mais).</p>
+              <p className="mt-2 text-xs text-texto-fraco">Arraste na arte ou use as setas (Shift move mais). As linhas rosa mostram quando está alinhado; segure Alt para soltar sem grudar.</p>
             </>
           ) : (
             <p className="text-xs text-texto-suave">Clique na foto, no nome, na descrição ou no preço para mover ou mudar o tamanho.</p>

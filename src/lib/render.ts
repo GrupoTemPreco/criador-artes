@@ -1,5 +1,5 @@
 import { celulas, formatarPreco, trechos } from './formato.ts';
-import { normalizarAjuste, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect } from './types.ts';
+import { ajusteZero, normalizarAjuste, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect } from './types.ts';
 
 const cache = new Map<string, Promise<HTMLImageElement>>();
 
@@ -43,10 +43,16 @@ export type DadosRender = {
   validade: string;
   logo?: HTMLImageElement | null;
   selecionado?: { item: number; parte: Parte } | null;
+  /** Mostra as áreas sugeridas (Produto, Nome, Descrição, Preço) por baixo do que foi movido. */
+  mostrarGuias?: boolean;
+  /** Linhas de alinhamento que aparecem enquanto arrasta. */
+  linhas?: Linhas | null;
 };
 
+export type Linhas = { x: number[]; y: number[] };
+
 /** Duas passadas: primeiro todas as fotos, depois textos e preços (assim um preço nunca fica embaixo da foto vizinha). */
-let camada: 'fotos' | 'textos' = 'textos';
+let camada: 'fotos' | 'textos' | 'medir' = 'textos';
 
 function fonte(peso: number, tam: number, familia: string) {
   return `${peso} ${Math.round(tam * 10) / 10}px "${familia}"`;
@@ -278,10 +284,11 @@ function produtoNaGrade(
   const aj = normalizarAjuste(item.ajuste);
   let cel = celula;
   if (n === 2) {
-    const w = Math.min(cel.w, cel.h * 1.6);
-    cel = { ...cel, x: cel.x + (cel.w - w) / 2, w };
+    // lado a lado: cartão com a proporção da grade de 4, centralizado na coluna
+    const h = Math.min(cel.h, cel.w * 0.95);
+    cel = { ...cel, y: cel.y + (cel.h - h) / 2, h };
   }
-  const k = Math.min(cel.w / 410, cel.h / 300) * (n === 2 ? 1.1 : 1);
+  const k = Math.min(cel.w / 410, cel.h / 300);
   const pad = cel.w * 0.035;
   const fam = cfg.nome.fonte;
   const nomeTxt = cfg.nome.maiusculo ? item.nome.toUpperCase() : item.nome;
@@ -365,11 +372,76 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
   camada = 'textos';
   const caixas: Caixas = passada();
 
+  if (d.mostrarGuias) {
+    camada = 'medir';
+    const originais = d.itens;
+    d.itens = originais.map((i) => ({ ...i, ajuste: ajusteZero() }));
+    const padrao = passada();
+    d.itens = originais;
+    camada = 'textos';
+    desenharGuias(ctx, padrao);
+  }
+  if (d.linhas) desenharLinhas(ctx, d.linhas, layout.largura, layout.altura);
+
   if (d.selecionado) {
     const r = caixas[d.selecionado.item]?.[d.selecionado.parte];
     if (r) contorno(ctx, r);
   }
   return caixas;
+}
+
+const COR_GUIA: Record<Parte, string> = {
+  foto: '#0ea5e9', nome: '#a855f7', descricao: '#8b5cf6', preco: '#f97316', obs: '#64748b',
+};
+const ROTULO_GUIA: Record<Parte, string> = { foto: 'Produto', nome: 'Nome', descricao: 'Descrição', preco: 'Preço', obs: 'Obs.' };
+
+/** Caixas tracejadas com o nome de cada área no lugar sugerido. */
+function desenharGuias(ctx: CanvasRenderingContext2D, caixas: Caixas) {
+  ctx.save();
+  for (const c of caixas) {
+    for (const parte of ['foto', 'nome', 'descricao', 'preco', 'obs'] as Parte[]) {
+      const r = c[parte];
+      if (!r) continue;
+      const cor = COR_GUIA[parte];
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = cor;
+      ctx.fillStyle = cor + '14';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+      ctx.setLineDash([]);
+      const rotulo = ROTULO_GUIA[parte];
+      ctx.font = '600 11px Arial';
+      const w = ctx.measureText(rotulo).width + 8;
+      ctx.fillStyle = cor;
+      ctx.fillRect(r.x, r.y - 15, w, 15);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(rotulo, r.x + 4, r.y - 7.5);
+    }
+  }
+  ctx.restore();
+}
+
+/** Linhas de alinhamento (estilo Canva) enquanto arrasta. */
+function desenharLinhas(ctx: CanvasRenderingContext2D, l: Linhas, largura: number, altura: number) {
+  ctx.save();
+  ctx.strokeStyle = '#ec4899';
+  ctx.lineWidth = 1.5;
+  for (const x of l.x) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, altura);
+    ctx.stroke();
+  }
+  for (const y of l.y) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(largura, y);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** Luminância média (0-1) do fundo dentro de um retângulo: decide logo clara ou escura. */

@@ -35,5 +35,6 @@ test('celulas e agrupar', () => {
   assert.equal(celulas(a, 4).length, 4);
   assert.deepEqual(celulas(a, 3)[2], { x: 200, y: 300, w: 400, h: 300 });
   assert.deepEqual(celulas(a, 1)[0], a);
+  assert.deepEqual(celulas(a, 2)[1], { x: 400, y: 0, w: 400, h: 600 });
   assert.deepEqual(agrupar([1, 2, 3, 4, 5], 4), [[1, 2, 3, 4], [5]]);
 });

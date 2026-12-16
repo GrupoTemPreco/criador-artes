@@ -47,13 +47,13 @@ export function trechos(linha: string): Trecho[] {
     .filter((t) => t.texto.length > 0);
 }
 
-/** Células para n produtos dentro da área: 1 grande; 2 em linhas; 3-4 em grade 2x2; 5-6 em 2x3. */
+/** Células para n produtos dentro da área: 1 grande; 2 lado a lado; 3-4 em grade 2x2 (3 = dois em cima, um embaixo); 5-6 em 2x3. */
 export function celulas(area: Rect, n: number): Rect[] {
   if (n <= 0) return [];
   if (n === 1) return [area];
   if (n === 2) {
-    const h = area.h / 2;
-    return [0, 1].map((i) => ({ x: area.x, y: area.y + i * h, w: area.w, h }));
+    const w = area.w / 2;
+    return [0, 1].map((i) => ({ x: area.x + i * w, y: area.y, w, h: area.h }));
   }
   const linhas = n <= 4 ? 2 : 3;
   const w = area.w / 2;
