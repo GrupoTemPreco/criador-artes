@@ -17,7 +17,7 @@ const URL_HUB = 'https://hub-tempreco.vercel.app';
 
 const ABAS = [
   ['criar', 'Criar artes', 'Monte a leva da semana: escolha o layout, cole as fotos e coloque os preços.'],
-  ['galeria', 'Galeria', 'Artes já salvas. Duplique para trocar só o preço ou o layout.'],
+  ['galeria', 'Galeria', 'Artes salvas, organizadas em pastas. Edite direto ou duplique para criar outra a partir dela.'],
   ['produtos', 'Produtos', 'Fotos e nomes guardados para reaproveitar.'],
   ['layouts', 'Layouts', 'Fundos das campanhas e onde entram produtos e validade.'],
   ['logos', 'Logos', 'Versões das logos de cada bandeira.'],

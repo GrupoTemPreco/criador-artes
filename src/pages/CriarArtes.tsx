@@ -1,18 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, LayoutTemplate, Library, Loader2, Sparkles, Trash2, Upload } from 'lucide-react';
-import FotoItem from '../components/FotoItem.tsx';
+import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, FolderPlus, LayoutTemplate, Library, Loader2, PencilLine, Scissors, Trash2, Upload, X } from 'lucide-react';
+import FotoItem, { calcularSemFundo } from '../components/FotoItem.tsx';
 import PreviewArte from '../components/PreviewArte.tsx';
 import BibliotecaModal from '../components/BibliotecaModal.tsx';
-import { removerFundo } from '../lib/imagem.ts';
-import { identificarProduto } from '../lib/ia.ts';
 import { agrupar, textoValidade } from '../lib/formato.ts';
 import { baixarZip } from '../lib/arte.ts';
 import { apagarRascunho, lerRascunho, salvarRascunho } from '../lib/rascunho.ts';
-import { salvarArtes, salvarProduto, type ArteSalva, type useCatalogo } from '../lib/dados.ts';
+import { criarPasta, salvarArtes, salvarProduto, usePastas, type ArteSalva, type useCatalogo } from '../lib/dados.ts';
 import { ajusteZero, type ItemArte, type Produto } from '../lib/types.ts';
 
 /** Vem da Galeria ao duplicar uma arte. */
-export type Duplicacao = { layoutId: string; itens: ItemArte[]; validade: string; porArte: number };
+export type Duplicacao = { layoutId: string; itens: ItemArte[]; validade: string; porArte: number; editarId?: string | null; pastaId?: string | null };
 
 type Props = {
   catalogo: ReturnType<typeof useCatalogo>;
@@ -57,10 +55,10 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const [layoutId, setLayoutId] = useState('');
   const [porArte, setPorArte] = useState(4);
   const [itens, setItens] = useState<ItemArte[]>([]);
-  const [filaFundo, setFilaFundo] = useState<string[]>([]);
-  const [filaIA, setFilaIA] = useState<string[]>([]);
-  const [usarIA, setUsarIA] = useState(true);
-  const [avisoIA, setAvisoIA] = useState('');
+  const [tirandoFundo, setTirandoFundo] = useState<string[]>([]);
+  const [editarId, setEditarId] = useState<string | null>(null);
+  const [pastaId, setPastaId] = useState<string | null>(null);
+  const { pastas, recarregar: recarregarPastas } = usePastas();
   const [data, setData] = useState(hoje());
   const [validade, setValidade] = useState('');
   const [biblioteca, setBiblioteca] = useState(false);
@@ -72,8 +70,6 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const [mostrarGuias, setMostrarGuias] = useState(true);
   const [arrastandoArquivo, setArrastandoArquivo] = useState(false);
   const inputArquivos = useRef<HTMLInputElement>(null);
-  const tirandoFundo = useRef(false);
-  const identificando = useRef(false);
   const largEditor = useLarguraEditor();
 
   const layout = layouts.find((l) => l.id === layoutId) ?? null;
@@ -87,6 +83,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   useEffect(() => {
     lerRascunho().then((r) => {
       if (r && r.itens.length) {
+        setEditarId(r.editarId ?? null);
+        setPastaId(r.pastaId ?? null);
         setLayoutId(r.layoutId);
         setPorArte(r.porArte);
         setData(r.data);
@@ -98,9 +96,9 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   }, []);
   useEffect(() => {
     if (!rascunhoLido) return;
-    const t = setTimeout(() => void salvarRascunho({ layoutId, porArte, data, validade, itens }), 800);
+    const t = setTimeout(() => void salvarRascunho({ editarId, pastaId, layoutId, porArte, data, validade, itens }), 800);
     return () => clearTimeout(t);
-  }, [rascunhoLido, layoutId, porArte, data, validade, itens]);
+  }, [rascunhoLido, editarId, pastaId, layoutId, porArte, data, validade, itens]);
 
   useEffect(() => {
     if (!duplicacao) return;
@@ -108,6 +106,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     setPorArte(duplicacao.porArte);
     setItens(duplicacao.itens.map((i) => ({ ...i, chave: crypto.randomUUID() })));
     setValidade(duplicacao.validade);
+    setEditarId(duplicacao.editarId ?? null);
+    setPastaId(duplicacao.pastaId ?? null);
     setSalvas([]);
     setArteAtual(0);
     aoUsarDuplicacao();
@@ -139,70 +139,35 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     if (layout) setValidade(textoValidade(layout.config.validadeModelo ?? '', d));
   }
 
-  // tira o fundo das fotos novas, uma por vez
-  useEffect(() => {
-    if (tirandoFundo.current || !filaFundo.length) return;
-    tirandoFundo.current = true;
-    const chave = filaFundo[0];
-    (async () => {
-      const item = itens.find((i) => i.chave === chave);
-      if (item?.fotoOriginalBlob) {
-        try {
-          const b = await removerFundo(item.fotoOriginalBlob);
-          mudar(chave, { fotoBlob: b, fotoUrl: URL.createObjectURL(b), fotoOrigem: 'sem_fundo' });
-        } catch (e) {
-          setErro('Não consegui tirar o fundo de uma foto: ' + (e as Error).message);
-        }
+  /** Tira o fundo de todas as fotos que ainda estão originais, uma por vez (a tela continua livre entre uma e outra). */
+  async function tirarFundoDeTodas() {
+    const pendentes = itens.filter((i) => i.fotoOrigem === 'original' && (i.fotoOriginalBlob || i.fotoOriginalUrl || i.fotoUrl));
+    setTirandoFundo(pendentes.map((i) => i.chave));
+    for (const it of pendentes) {
+      try {
+        if (it.fotoSemFundoUrl) mudar(it.chave, { fotoUrl: it.fotoSemFundoUrl, fotoBlob: it.fotoSemFundoBlob ?? null, fotoOrigem: 'sem_fundo' });
+        else mudar(it.chave, await calcularSemFundo(it));
+      } catch (e) {
+        setErro('Não consegui tirar o fundo de uma foto: ' + (e as Error).message);
       }
-      tirandoFundo.current = false;
-      setFilaFundo((f) => f.slice(1));
-    })();
-  }, [filaFundo, itens, mudar]);
-
-  // lê a embalagem com IA e preenche nome/descrição vazios, uma por vez (em paralelo com o fundo)
-  useEffect(() => {
-    if (identificando.current || !filaIA.length) return;
-    identificando.current = true;
-    const chave = filaIA[0];
-    (async () => {
-      const item = itens.find((i) => i.chave === chave);
-      const foto = item?.fotoOriginalBlob;
-      if (item && foto) {
-        try {
-          const r = await identificarProduto(foto);
-          setItens((lista) =>
-            lista.map((i) =>
-              i.chave === chave ? { ...i, nome: i.nome.trim() ? i.nome : r.nome, descricao: i.descricao.trim() ? i.descricao : r.descricao } : i,
-            ),
-          );
-        } catch (e) {
-          const msg = (e as Error).message;
-          if (/chave|ligada/i.test(msg)) {
-            setUsarIA(false);
-            setAvisoIA('A leitura automática do produto liga quando a chave da OpenAI for cadastrada. Por enquanto, digite o nome.');
-            setFilaIA([]);
-          } else setAvisoIA('Não consegui ler um produto: ' + msg);
-        }
-      }
-      identificando.current = false;
-      setFilaIA((f) => f.slice(1));
-    })();
-  }, [filaIA, itens]);
+      setTirandoFundo((f) => f.filter((c) => c !== it.chave));
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  }
 
   const adicionarArquivos = useCallback(
     (arquivos: File[]) => {
       const imagens = arquivos.filter((f) => f.type.startsWith('image/'));
       if (!imagens.length) return;
+      // entra a foto original na hora; tirar o fundo é por botão
       const novos = imagens.map((f) => {
         const url = URL.createObjectURL(f);
-        return itemVazio({ nome: usarIA ? '' : nomeDoArquivo(f.name), fotoOriginalBlob: f, fotoBlob: f, fotoOriginalUrl: url, fotoUrl: url });
+        return itemVazio({ nome: nomeDoArquivo(f.name), fotoOriginalBlob: f, fotoBlob: f, fotoOriginalUrl: url, fotoUrl: url });
       });
       setItens((l) => [...l, ...novos]);
-      setFilaFundo((f) => [...f, ...novos.map((n) => n.chave)]);
-      if (usarIA) setFilaIA((f) => [...f, ...novos.map((n) => n.chave)]);
       setSalvas([]);
     },
-    [usarIA],
+    [],
   );
 
   // Ctrl+V cola a imagem copiada da internet (texto colado nos campos continua normal)
@@ -261,6 +226,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
         itemVazio({
           produtoId: p.id, nome: p.nome, descricao: p.descricao ?? '', fotoUrl: p.foto_url,
           fotoOriginalUrl: p.foto_original_url, fotoOrigem: p.foto_origem,
+          fotoSemFundoUrl: p.foto_origem === 'sem_fundo' ? p.foto_url : null,
+          fotoIaUrl: p.foto_origem === 'ia' ? p.foto_url : null,
         }),
       ),
     ]);
@@ -280,8 +247,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     if (itens.length && !confirm('Começar uma nova leva? Os produtos desta tela saem (as artes já salvas continuam na galeria).')) return;
     setItens([]);
     setSalvas([]);
-    setFilaFundo([]);
-    setFilaIA([]);
+    setTirandoFundo([]);
+    setEditarId(null);
     setArteAtual(0);
     await apagarRascunho();
   }
@@ -301,8 +268,9 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
         prontos.push(await salvarProduto(itens[i]));
       }
       setItens(prontos);
-      const artes = await salvarArtes(layout, agrupar(prontos, porArte), validade, logos, setSalvando);
+      const artes = await salvarArtes(layout, agrupar(prontos, porArte), validade, logos, setSalvando, { pastaId, editarId });
       setSalvas(artes);
+      setEditarId(null);
       setSalvando('Montando o zip…');
       await baixarZip(artes.map((a) => ({ nome: a.nome, blob: a.blob })), `artes-${layout.slug ?? 'lote'}-${data}.zip`);
     } catch (e) {
@@ -312,7 +280,20 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     }
   }
 
-  const ocupado = filaFundo.length > 0 || filaIA.length > 0;
+  const ocupado = tirandoFundo.length > 0;
+
+  async function escolherPasta(valor: string) {
+    if (valor !== '__nova') return setPastaId(valor || null);
+    const nome = prompt('Nome da pasta (ex.: Festival do Bebê)');
+    if (!nome?.trim()) return;
+    try {
+      const p = await criarPasta(nome);
+      await recarregarPastas();
+      setPastaId(p.id);
+    } catch (e) {
+      setErro((e as Error).message);
+    }
+  }
 
   return (
     <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
@@ -366,36 +347,41 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
         <section className="cartao p-4">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <h2 className="mr-auto text-sm font-semibold">Produtos <span className="text-texto-fraco">({itens.length})</span></h2>
-            <label className={`chip cursor-pointer ${usarIA ? 'chip-roxo' : 'chip-info'}`} title="Lê a embalagem e preenche nome e descrição">
-              <input type="checkbox" className="accent-violet-500" checked={usarIA} onChange={(e) => { setUsarIA(e.target.checked); setAvisoIA(''); }} />
-              <Sparkles size={12} /> Preencher com IA
-            </label>
             <input ref={inputArquivos} type="file" accept="image/*" multiple hidden
               onChange={(e) => { adicionarArquivos(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
             <button onClick={() => inputArquivos.current?.click()} className="btn btn-primario"><Upload size={16} /> Enviar fotos</button>
             <button onClick={() => setBiblioteca(true)} className="btn btn-secundario"><Library size={16} /> Biblioteca</button>
+            {itens.some((i) => i.fotoOrigem === 'original') && (
+              <button onClick={tirarFundoDeTodas} disabled={ocupado} className="btn btn-secundario" title="Tira o fundo de todas as fotos originais (grátis)">
+                <Scissors size={16} /> Tirar o fundo de todas
+              </button>
+            )}
             {itens.length > 0 && <button onClick={novaLeva} className="btn btn-fantasma" title="Limpar a tela para uma nova leva"><Eraser size={16} /> Nova leva</button>}
           </div>
-          {avisoIA && <p className="mb-3 rounded-md border border-chip-atencao-borda bg-chip-atencao-fundo px-3 py-2 text-xs text-chip-atencao-texto">{avisoIA}</p>}
+          {editarId && (
+            <div className="mb-3 flex items-center gap-2 rounded-md border border-chip-info-borda bg-chip-info-fundo px-3 py-2 text-xs text-chip-info-texto">
+              <PencilLine size={14} /> Editando uma arte da galeria. Ao salvar, ela é substituída.
+              <button className="ml-auto inline-flex items-center gap-1 underline" onClick={novaLeva}><X size={12} /> Cancelar edição</button>
+            </div>
+          )}
 
           {!itens.length && (
             <button onClick={() => inputArquivos.current?.click()}
               className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-borda px-4 py-10 text-sm text-texto-suave hover:bg-superficie-hover">
               <ClipboardPaste size={22} />
               <span><b className="text-texto">Ctrl+V</b> para colar a imagem copiada da internet, arraste as fotos para cá ou clique para enviar.</span>
-              <span className="text-xs text-texto-fraco">O fundo sai sozinho{usarIA ? ' e o nome é preenchido pela IA' : ''}. Você confere e coloca o preço.</span>
+              <span className="text-xs text-texto-fraco">A foto entra como está. Para tirar o fundo, use o botão "Sem fundo" de cada produto ou "Tirar o fundo de todas".</span>
             </button>
           )}
 
           <div className="space-y-3">
             {itens.map((it, i) => {
-              const lendo = filaIA.includes(it.chave);
               return (
                 <div key={it.chave} className="flex flex-col gap-3 rounded-lg border border-borda p-3 sm:flex-row">
-                  <FotoItem item={it} ocupado={filaFundo.includes(it.chave)} aoMudar={(p) => mudar(it.chave, p)} />
+                  <FotoItem item={it} ocupado={tirandoFundo.includes(it.chave)} aoMudar={(p) => mudar(it.chave, p)} />
                   <div className="grid flex-1 grid-cols-2 content-start gap-2">
                     <label className="col-span-2">
-                      <span className="rotulo flex items-center gap-1">Nome {lendo && <><Loader2 size={11} className="animate-spin" /> lendo a embalagem…</>}</span>
+                      <span className="rotulo">Nome</span>
                       <input className="campo" value={it.nome} onChange={(e) => mudar(it.chave, { nome: e.target.value })} />
                     </label>
                     <label className="col-span-2">
@@ -440,11 +426,19 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
             </label>
             <button disabled={!layout || !itens.length || !!salvando || ocupado || pendencias > 0} onClick={salvar} className="btn btn-sucesso">
               {salvando ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />}
-              {salvando || 'Salvar e baixar tudo'}
+              {salvando || (editarId ? 'Salvar alterações' : 'Salvar e baixar tudo')}
             </button>
           </div>
+          <label className="mb-3 flex items-center gap-2 text-xs text-texto-suave">
+            <FolderPlus size={14} /> Pasta na galeria
+            <select className="campo w-auto flex-1 py-1 text-xs" value={pastaId ?? ''} onChange={(e) => void escolherPasta(e.target.value)}>
+              <option value="">Sem pasta</option>
+              {pastas.map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
+              <option value="__nova">+ Nova pasta…</option>
+            </select>
+          </label>
           {pendencias > 0 && <p className="mb-2 text-xs text-chip-atencao-texto">Falta nome ou preço em {pendencias} produto(s).</p>}
-          {ocupado && <p className="mb-2 text-xs text-texto-suave">Preparando {Math.max(filaFundo.length, filaIA.length)} foto(s)…</p>}
+          {ocupado && <p className="mb-2 text-xs text-texto-suave">Tirando o fundo de {tirandoFundo.length} foto(s)…</p>}
           {erro && <p className="mb-2 text-xs text-chip-critico-texto">{erro}</p>}
 
           {!layout && <p className="py-16 text-center text-sm text-texto-suave" style={{ width: largEditor }}>Escolha um layout para ver a arte.</p>}

@@ -80,12 +80,20 @@ export type ItemArte = {
   /** Foto ainda não enviada ao Storage. */
   fotoBlob?: Blob | null;
   fotoOriginalBlob?: Blob | null;
+  /** Versões já calculadas, para alternar sem refazer. */
+  fotoSemFundoUrl?: string | null;
+  fotoSemFundoBlob?: Blob | null;
+  fotoIaUrl?: string | null;
+  fotoIaBlob?: Blob | null;
   ajuste: Ajuste;
 };
+
+export type Pasta = { id: string; nome: string; created_at: string };
 
 export type Criativo = {
   id: string;
   layout_id: string | null;
+  pasta_id: string | null;
   lote: string | null;
   itens: ItemArte[];
   validade: string | null;

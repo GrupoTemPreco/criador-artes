@@ -76,5 +76,5 @@ export function nomeArquivo(texto: string) {
 
 /** Itens sem os blobs (para salvar no banco). */
 export function itensParaSalvar(itens: ItemArte[]) {
-  return itens.map(({ fotoBlob: _b, fotoOriginalBlob: _o, ...resto }) => resto);
+  return itens.map(({ fotoBlob: _b, fotoOriginalBlob: _o, fotoSemFundoBlob: _s, fotoIaBlob: _i, fotoSemFundoUrl: _su, fotoIaUrl: _iu, ...resto }) => resto);
 }

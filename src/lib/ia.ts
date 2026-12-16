@@ -22,9 +22,3 @@ export async function melhorarComIA(foto: Blob): Promise<Blob> {
   const bin = Uint8Array.from(atob(json.imagem), (c) => c.charCodeAt(0));
   return new Blob([bin], { type: 'image/png' });
 }
-
-/** Lê a embalagem e sugere nome e descrição. */
-export async function identificarProduto(foto: Blob): Promise<{ nome: string; descricao: string }> {
-  const json = await chamar('/api/identificar-produto', foto, 768);
-  return { nome: json.nome ?? '', descricao: json.descricao ?? '' };
-}

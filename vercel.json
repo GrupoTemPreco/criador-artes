@@ -1,7 +1,6 @@
 {
   "functions": {
-    "api/melhorar-foto.ts": { "maxDuration": 120 },
-    "api/identificar-produto.ts": { "maxDuration": 60 }
+    "api/melhorar-foto.ts": { "maxDuration": 120 }
   },
   "headers": [
     {

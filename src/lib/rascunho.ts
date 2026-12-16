@@ -3,6 +3,9 @@ import type { ItemArte } from './types.ts';
 /** Rascunho da tela Criar artes, guardado no navegador (IndexedDB aceita as fotos em Blob).
  * Dentro do Hub o iframe recarrega ao trocar de ferramenta; sem isso o trabalho se perderia. */
 export type Rascunho = {
+  /** Editando uma arte da galeria (salvar substitui essa arte). */
+  editarId?: string | null;
+  pastaId?: string | null;
   layoutId: string;
   porArte: number;
   data: string;
@@ -35,10 +38,13 @@ async function operar<T>(modo: IDBTransactionMode, f: (s: IDBObjectStore) => IDB
 export async function salvarRascunho(r: Rascunho) {
   try {
     // URLs blob: não sobrevivem ao recarregar; guardamos os Blobs e recriamos as URLs ao abrir
+    const semBlob = (u?: string | null) => (u?.startsWith('blob:') ? null : u ?? null);
     const itens = r.itens.map((i) => ({
       ...i,
-      fotoUrl: i.fotoUrl?.startsWith('blob:') ? null : i.fotoUrl,
-      fotoOriginalUrl: i.fotoOriginalUrl?.startsWith('blob:') ? null : i.fotoOriginalUrl,
+      fotoUrl: semBlob(i.fotoUrl),
+      fotoOriginalUrl: semBlob(i.fotoOriginalUrl),
+      fotoSemFundoUrl: semBlob(i.fotoSemFundoUrl),
+      fotoIaUrl: semBlob(i.fotoIaUrl),
     }));
     await operar('readwrite', (s) => s.put({ ...r, itens }, CHAVE));
   } catch {
@@ -50,10 +56,13 @@ export async function lerRascunho(): Promise<Rascunho | null> {
   try {
     const r = (await operar('readonly', (s) => s.get(CHAVE))) as Rascunho | undefined;
     if (!r) return null;
+    const url = (u: string | null | undefined, b?: Blob | null) => u ?? (b ? URL.createObjectURL(b) : null);
     r.itens = r.itens.map((i) => ({
       ...i,
-      fotoUrl: i.fotoUrl ?? (i.fotoBlob ? URL.createObjectURL(i.fotoBlob) : null),
-      fotoOriginalUrl: i.fotoOriginalUrl ?? (i.fotoOriginalBlob ? URL.createObjectURL(i.fotoOriginalBlob) : null),
+      fotoUrl: url(i.fotoUrl, i.fotoBlob),
+      fotoOriginalUrl: url(i.fotoOriginalUrl, i.fotoOriginalBlob),
+      fotoSemFundoUrl: url(i.fotoSemFundoUrl, i.fotoSemFundoBlob),
+      fotoIaUrl: url(i.fotoIaUrl, i.fotoIaBlob),
     }));
     return r;
   } catch {
