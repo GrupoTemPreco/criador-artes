@@ -58,8 +58,12 @@ export type Produto = {
   created_at: string;
 };
 
-/** Ajuste manual feito arrastando na prévia (em pixels do layout). */
-export type Ajuste = { fdx: number; fdy: number; escala: number; tdx: number; tdy: number };
+/** Partes da arte que se movem soltas. */
+export type Parte = 'foto' | 'nome' | 'descricao' | 'preco' | 'obs';
+/** Deslocamento (px do layout) e escala de uma parte. */
+export type Desloc = { dx: number; dy: number; s: number };
+/** Ajuste manual feito arrastando na prévia. */
+export type Ajuste = Record<Parte, Desloc>;
 
 export type ItemArte = {
   chave: string;
@@ -89,4 +93,27 @@ export type Criativo = {
   created_at: string;
 };
 
-export const AJUSTE_ZERO: Ajuste = { fdx: 0, fdy: 0, escala: 1, tdx: 0, tdy: 0 };
+export const DESLOC_ZERO: Desloc = { dx: 0, dy: 0, s: 1 };
+export const PARTES: Parte[] = ['foto', 'nome', 'descricao', 'preco', 'obs'];
+
+export function ajusteZero(): Ajuste {
+  return { foto: { ...DESLOC_ZERO }, nome: { ...DESLOC_ZERO }, descricao: { ...DESLOC_ZERO }, preco: { ...DESLOC_ZERO }, obs: { ...DESLOC_ZERO } };
+}
+
+/** Aceita o formato antigo (fdx/fdy/escala/tdx/tdy) das artes já salvas. */
+export function normalizarAjuste(a: unknown): Ajuste {
+  const z = ajusteZero();
+  if (!a || typeof a !== 'object') return z;
+  const o = a as Record<string, unknown>;
+  if ('fdx' in o) {
+    const n = (k: string, p = 0) => (typeof o[k] === 'number' ? (o[k] as number) : p);
+    z.foto = { dx: n('fdx'), dy: n('fdy'), s: n('escala', 1) };
+    for (const p of ['nome', 'descricao', 'preco', 'obs'] as const) z[p] = { dx: n('tdx'), dy: n('tdy'), s: 1 };
+    return z;
+  }
+  for (const p of PARTES) {
+    const d = o[p] as Partial<Desloc> | undefined;
+    if (d) z[p] = { dx: d.dx ?? 0, dy: d.dy ?? 0, s: d.s ?? 1 };
+  }
+  return z;
+}

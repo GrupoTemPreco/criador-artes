@@ -11,3 +11,105 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Tokens do Hub (hub-temprego app/globals.css). Tema vem do Hub por postMessage em data-tema. */
+:root,
+html[data-tema='escuro'] {
+  color-scheme: dark;
+  --fundo: #020617;
+  --superficie: rgba(255, 255, 255, 0.05);
+  --superficie-hover: rgba(255, 255, 255, 0.1);
+  --superficie-forte: #0b1224;
+  --texto: #ffffff;
+  --texto-suave: rgba(255, 255, 255, 0.55);
+  --texto-fraco: rgba(255, 255, 255, 0.35);
+  --borda: rgba(255, 255, 255, 0.1);
+  --input-bg: rgba(15, 23, 42, 0.75);
+  --input-fg: #f4f4f5;
+  --input-placeholder: rgba(244, 244, 245, 0.45);
+  --chip-info-fundo: rgb(59 130 246 / 0.15);
+  --chip-info-texto: #93c5fd;
+  --chip-info-borda: rgb(96 165 250 / 0.3);
+  --chip-sucesso-fundo: rgb(16 185 129 / 0.15);
+  --chip-sucesso-texto: #6ee7b7;
+  --chip-sucesso-borda: rgb(52 211 153 / 0.3);
+  --chip-atencao-fundo: rgb(245 158 11 / 0.15);
+  --chip-atencao-texto: #fcd34d;
+  --chip-atencao-borda: rgb(251 191 36 / 0.3);
+  --chip-critico-fundo: rgb(244 63 94 / 0.15);
+  --chip-critico-texto: #fda4af;
+  --chip-critico-borda: rgb(251 113 133 / 0.3);
+  --chip-roxo-fundo: rgb(139 92 246 / 0.15);
+  --chip-roxo-texto: #c4b5fd;
+  --chip-roxo-borda: rgb(167 139 250 / 0.3);
+  --xadrez: #1e293b;
+}
+html[data-tema='claro'] {
+  color-scheme: light;
+  --fundo: #eef2f6;
+  --superficie: #ffffff;
+  --superficie-hover: #e6ebf1;
+  --superficie-forte: #ffffff;
+  --texto: #18181b;
+  --texto-suave: #3f4a57;
+  --texto-fraco: #5b6775;
+  --borda: #dfe5ec;
+  --input-bg: #ffffff;
+  --input-fg: #18181b;
+  --input-placeholder: #5b6775;
+  --chip-info-fundo: #dbeafe;
+  --chip-info-texto: #1d4ed8;
+  --chip-info-borda: #bfdbfe;
+  --chip-sucesso-fundo: #d1fae5;
+  --chip-sucesso-texto: #047857;
+  --chip-sucesso-borda: #a7f3d0;
+  --chip-atencao-fundo: #fef3c7;
+  --chip-atencao-texto: #b45309;
+  --chip-atencao-borda: #fde68a;
+  --chip-critico-fundo: #ffe4e6;
+  --chip-critico-texto: #be123c;
+  --chip-critico-borda: #fecdd3;
+  --chip-roxo-fundo: #ede9fe;
+  --chip-roxo-texto: #6d28d9;
+  --chip-roxo-borda: #ddd6fe;
+  --xadrez: #e5e7eb;
+}
+html,
+body {
+  background: var(--fundo);
+  color: var(--texto);
+}
+body {
+  font-family: Arial, Helvetica, sans-serif;
+}
+html[data-tema='claro'] .rounded-xl.bg-superficie,
+html[data-tema='claro'] .rounded-xl.bg-superficie-forte {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(30, 58, 138, 0.55); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(37, 99, 235, 0.7); }
+::-webkit-scrollbar-track { background: transparent; }
+
+@layer components {
+  .campo {
+    @apply w-full rounded-md border border-borda bg-input-bg px-3 py-2 text-sm text-input-fg outline-none placeholder:text-input-placeholder focus:border-blue-500;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-4 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-sm { @apply px-2.5 py-1 text-xs; }
+  .btn-primario { @apply bg-blue-600 text-white hover:bg-blue-500; }
+  .btn-secundario { @apply border border-borda bg-superficie text-texto hover:bg-superficie-hover; }
+  .btn-sucesso { @apply bg-emerald-600 text-white hover:bg-emerald-500; }
+  .btn-perigo { @apply bg-rose-600 text-white hover:bg-rose-500; }
+  .btn-fantasma { @apply text-texto-suave hover:bg-superficie-hover hover:text-texto; }
+  .cartao { @apply rounded-xl border border-borda bg-superficie; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs; }
+  .chip-info { @apply border-chip-info-borda bg-chip-info-fundo text-chip-info-texto; }
+  .chip-sucesso { @apply border-chip-sucesso-borda bg-chip-sucesso-fundo text-chip-sucesso-texto; }
+  .chip-atencao { @apply border-chip-atencao-borda bg-chip-atencao-fundo text-chip-atencao-texto; }
+  .chip-critico { @apply border-chip-critico-borda bg-chip-critico-fundo text-chip-critico-texto; }
+  .chip-roxo { @apply border-chip-roxo-borda bg-chip-roxo-fundo text-chip-roxo-texto; }
+  .rotulo { @apply mb-1 block text-xs text-texto-suave; }
+}

@@ -1,6 +1,6 @@
 /**
  * POST /api/melhorar-foto  (multipart: imagem)
- * Header Authorization: Bearer <token do Supabase>. Só quem tem acesso ao criador de artes usa.
+ * Header Authorization: Bearer <token do Supabase vindo do Hub>. Só quem tem acesso ao criador de artes usa.
  * Chama a OpenAI (edição de imagem) e devolve { imagem: base64 PNG }.
  */
 
@@ -24,13 +24,12 @@ async function usuarioComAcesso(token: string) {
   const anon = process.env.VITE_SUPABASE_ANON_KEY;
   if (!url || !anon) throw new Error('Supabase não configurado no servidor');
   const headers = { apikey: anon, Authorization: `Bearer ${token}` };
-  const u = await fetch(`${url}/auth/v1/user`, { headers });
-  if (!u.ok) return null;
   const r = await fetch(`${url}/rest/v1/rpc/tem_acesso`, {
     method: 'POST',
     headers: { ...headers, 'content-type': 'application/json', 'Content-Profile': 'artes' },
     body: '{}',
   });
+  if (r.status === 401) return 'expirado' as const;
   if (!r.ok || (await r.json()) !== true) return null;
   return { url, headers };
 }
@@ -40,10 +39,11 @@ export async function POST(request: Request): Promise<Response> {
     const token = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
     if (!token) return json(401, { erro: 'Não autenticado' });
     const acesso = await usuarioComAcesso(token);
+    if (acesso === 'expirado') return json(401, { erro: 'Sessão expirada' });
     if (!acesso) return json(403, { erro: 'Sem acesso ao criador de artes' });
 
     const chave = process.env.OPENAI_API_KEY;
-    if (!chave) return json(500, { erro: 'Chave da OpenAI não cadastrada (OPENAI_API_KEY na Vercel)' });
+    if (!chave) return json(503, { erro: 'IA ainda não ligada (falta a chave da OpenAI na Vercel)' });
 
     const form = await request.formData();
     const imagem = form.get('imagem');

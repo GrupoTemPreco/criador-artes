@@ -1,6 +1,6 @@
 import PreviewArte from '../components/PreviewArte.tsx';
 import { SEED_LAYOUTS, SEED_LOGOS } from '../lib/seed.ts';
-import { AJUSTE_ZERO, type ItemArte, type Layout, type Logo } from '../lib/types.ts';
+import { ajusteZero, type ItemArte, type Layout, type Logo } from '../lib/types.ts';
 
 /** Só em desenvolvimento (?teste): mostra os layouts com produtos de exemplo, sem banco. */
 const FOTOS = ['/teste/p1.png', '/teste/p2.png', '/teste/p3.png', '/teste/p4.png'];
@@ -13,7 +13,7 @@ const NOMES: [string, string, string, string][] = [
 const itens = (n: number): ItemArte[] =>
   NOMES.slice(0, n).map(([nome, descricao, precoDe, precoPor], i) => ({
     chave: String(i), produtoId: null, nome, descricao, precoDe, precoPor, observacao: i === 1 ? 'Limite de 2 por cliente' : '',
-    fotoUrl: FOTOS[i], fotoOriginalUrl: null, fotoOrigem: 'sem_fundo', ajuste: AJUSTE_ZERO,
+    fotoUrl: FOTOS[i], fotoOriginalUrl: null, fotoOrigem: 'sem_fundo', ajuste: ajusteZero(),
   }));
 const logos: Logo[] = SEED_LOGOS.map((l, i) => ({ ...l, id: String(i), ativo: true }));
 

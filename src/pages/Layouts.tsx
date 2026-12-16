@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Loader2, Plus } from 'lucide-react';
 import PreviewArte from '../components/PreviewArte.tsx';
 import { enviarArquivo, novoId, supabase } from '../lib/supabase.ts';
-import { AJUSTE_ZERO, type ItemArte, type Layout, type LayoutConfig, type Rect } from '../lib/types.ts';
+import { ajusteZero, type ItemArte, type Layout, type LayoutConfig, type Rect } from '../lib/types.ts';
 import type { useCatalogo } from '../lib/dados.ts';
 
 const CONFIG_PADRAO: LayoutConfig = {
@@ -18,7 +18,7 @@ const CONFIG_PADRAO: LayoutConfig = {
 
 const EXEMPLO: ItemArte[] = [1, 2, 3, 4].map((i) => ({
   chave: 'ex' + i, produtoId: null, nome: 'Produto exemplo ' + i, descricao: '90G', precoDe: '8,99', precoPor: '5,99',
-  observacao: '', fotoUrl: null, fotoOriginalUrl: null, fotoOrigem: 'original', ajuste: AJUSTE_ZERO,
+  observacao: '', fotoUrl: null, fotoOriginalUrl: null, fotoOrigem: 'original', ajuste: ajusteZero(),
 }));
 
 type Modo = 'area' | 'validade' | 'logo';
@@ -81,10 +81,10 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
 
   const rects: [Modo, Rect | null | undefined][] = [['area', cfg.area], ['validade', cfg.validade], ['logo', cfg.logo]];
   const logosBandeira = catalogo.logos.filter((g) => g.bandeira_id === l.bandeira_id && g.ativo);
-  const inp = 'rounded border px-2 py-1 text-sm';
+  const inp = 'campo py-1';
 
   return (
-    <div className="grid gap-6 rounded-lg bg-white p-4 shadow-sm lg:grid-cols-[1fr_auto_auto]">
+    <div className="grid gap-6 cartao p-4 lg:grid-cols-[1fr_auto_auto]">
       <div className="space-y-3 text-sm">
         <h2 className="font-semibold">{inicial ? 'Editar layout' : 'Novo layout'}</h2>
         <label className="block">Nome<input className={`${inp} w-full`} value={l.nome} onChange={(e) => setL({ ...l, nome: e.target.value })} /></label>
@@ -97,7 +97,7 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
         </div>
         <label className="block">Fundo (PNG sem os produtos)<input type="file" accept="image/*" className="block text-xs" onChange={(e) => escolherFundo(e.target.files?.[0])} /></label>
 
-        <fieldset className="rounded border p-2">
+        <fieldset className="rounded-lg border border-borda p-2">
           <legend className="px-1 text-xs">Desenhe no fundo arrastando:</legend>
           {(['area', 'validade', 'logo'] as Modo[]).map((m) => (
             <label key={m} className="mr-3 inline-flex items-center gap-1">
@@ -107,7 +107,7 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
           ))}
         </fieldset>
 
-        <fieldset className="space-y-1 rounded border p-2">
+        <fieldset className="space-y-1 rounded-lg border border-borda p-2">
           <legend className="px-1 text-xs">Textos dos produtos</legend>
           <div className="flex flex-wrap gap-2">
             <select className={inp} value={cfg.nome.fonte} onChange={(e) => setCfg({ nome: { ...cfg.nome, fonte: e.target.value as 'Montserrat' } })}>
@@ -122,7 +122,7 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
           </div>
         </fieldset>
 
-        <fieldset className="space-y-1 rounded border p-2">
+        <fieldset className="space-y-1 rounded-lg border border-borda p-2">
           <legend className="px-1 text-xs">Validade</legend>
           <label className="flex items-center gap-1"><input type="checkbox" checked={!!cfg.validade} onChange={(e) => setCfg({ validade: e.target.checked ? CONFIG_PADRAO.validade : null })} /> Mostrar validade</label>
           {cfg.validade && (
@@ -133,12 +133,12 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
                 <label>Giro° <input type="number" step={0.5} className={`${inp} w-16`} value={cfg.validade.rotacao ?? 0} onChange={(e) => setCfg({ validade: { ...cfg.validade!, rotacao: Number(e.target.value) } })} /></label>
               </div>
               <textarea className={`${inp} w-full`} value={cfg.validadeModelo} onChange={(e) => setCfg({ validadeModelo: e.target.value })} />
-              <p className="text-xs text-slate-500">{'{dia}'} = quarta-feira · {'{data}'} = 14/10 · {'{data_completa}'} = 14/10/2026</p>
+              <p className="text-xs text-texto-suave">{'{dia}'} = quarta-feira · {'{data}'} = 14/10 · {'{data_completa}'} = 14/10/2026</p>
             </>
           )}
         </fieldset>
 
-        <fieldset className="space-y-1 rounded border p-2">
+        <fieldset className="space-y-1 rounded-lg border border-borda p-2">
           <legend className="px-1 text-xs">Logo desenhada pelo sistema</legend>
           <label className="flex items-center gap-1"><input type="checkbox" checked={!!cfg.logo} onChange={(e) => setCfg({ logo: e.target.checked ? { x: 300, y: 1450, w: 300, h: 110, logoId: 'auto' } : null })} /> Usar (deixe desligado se a logo já está no fundo)</label>
           {cfg.logo && (
@@ -149,17 +149,17 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
           )}
         </fieldset>
 
-        {erro && <p className="text-red-600">{erro}</p>}
+        {erro && <p className="text-chip-critico-texto">{erro}</p>}
         <div className="flex gap-2">
-          <button onClick={aoFechar} className="rounded border px-3 py-1.5">Cancelar</button>
-          <button onClick={salvar} disabled={salvando} className="flex items-center gap-1 rounded bg-slate-900 px-3 py-1.5 text-white">
+          <button onClick={aoFechar} className="btn btn-secundario">Cancelar</button>
+          <button onClick={salvar} disabled={salvando} className="btn btn-primario">
             {salvando && <Loader2 size={14} className="animate-spin" />} Salvar layout
           </button>
         </div>
       </div>
 
       <div>
-        <p className="mb-1 text-xs text-slate-500">Marcação ({modo === 'area' ? 'área dos produtos' : modo})</p>
+        <p className="mb-1 text-xs text-texto-suave">Marcação ({modo === 'area' ? 'área dos produtos' : modo})</p>
         {l.fundo_url ? (
           <div ref={caixa} className="relative cursor-crosshair touch-none select-none" style={{ width: LARG }}
             onPointerDown={(e) => { desenho.current = ponto(e); (e.target as HTMLElement).setPointerCapture(e.pointerId); }}
@@ -174,13 +174,13 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
               <div key={m} className="pointer-events-none absolute border-2" style={{ borderColor: CORES[m], background: CORES[m] + '22', left: r.x * k, top: r.y * k, width: r.w * k, height: r.h * k }} />
             ))}
           </div>
-        ) : <p className="w-[300px] text-sm text-slate-500">Envie o fundo para marcar as áreas.</p>}
+        ) : <p className="w-[300px] text-sm text-texto-suave">Envie o fundo para marcar as áreas.</p>}
       </div>
 
       {l.fundo_url && (
         <div>
-          <label className="mb-1 block text-xs text-slate-500">Prévia com
-            <select className="ml-1 rounded border text-xs" value={qtd} onChange={(e) => setQtd(Number(e.target.value))}>
+          <label className="mb-1 block text-xs text-texto-suave">Prévia com
+            <select className="campo ml-1 inline w-auto py-0.5 text-xs" value={qtd} onChange={(e) => setQtd(Number(e.target.value))}>
               {[1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}</select> produto(s)</label>
           <PreviewArte layout={l} itens={EXEMPLO.concat(EXEMPLO).slice(0, qtd)} validade={cfg.validade ? cfg.validadeModelo.replaceAll('{dia}', 'quarta-feira').replaceAll('{data}', '14/10').replaceAll('{data_completa}', '14/10/2026') : ''} logos={catalogo.logos} largura={300} />
         </div>
@@ -194,13 +194,13 @@ export default function Layouts({ catalogo }: { catalogo: ReturnType<typeof useC
   if (editando) return <Editor key={editando === 'novo' ? 'novo' : editando.id} inicial={editando === 'novo' ? null : editando} catalogo={catalogo} aoFechar={() => setEditando(null)} />;
   return (
     <div className="space-y-3">
-      <button onClick={() => setEditando('novo')} className="flex items-center gap-1 rounded bg-slate-900 px-3 py-1.5 text-sm text-white"><Plus size={16} /> Novo layout</button>
+      <button onClick={() => setEditando('novo')} className="btn btn-primario"><Plus size={16} /> Novo layout</button>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
         {catalogo.layouts.map((l) => (
-          <button key={l.id} onClick={() => setEditando(l)} className={`rounded bg-white p-2 text-left text-xs shadow-sm ${l.ativo ? '' : 'opacity-50'}`}>
+          <button key={l.id} onClick={() => setEditando(l)} className={`cartao p-2 text-left text-xs hover:bg-superficie-hover ${l.ativo ? '' : 'opacity-50'}`}>
             <img src={l.fundo_url} className="w-full rounded" />
             <span className="mt-1 block font-medium">{l.nome}</span>
-            <span className="text-slate-500">{catalogo.bandeiras.find((b) => b.id === l.bandeira_id)?.nome} · até {l.max_produtos}</span>
+            <span className="text-texto-suave">{catalogo.bandeiras.find((b) => b.id === l.bandeira_id)?.nome} · até {l.max_produtos}</span>
           </button>
         ))}
       </div>

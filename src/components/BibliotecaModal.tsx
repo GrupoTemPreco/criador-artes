@@ -33,31 +33,31 @@ export default function BibliotecaModal({ aoFechar, aoEscolher }: Props) {
   const { produtos, erro } = useProdutos(busca);
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-lg bg-white p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-borda bg-superficie-forte p-5 text-texto">
         <div className="mb-3 flex items-center gap-2">
           <h3 className="mr-auto font-semibold">Biblioteca de produtos</h3>
-          <button onClick={aoFechar}><X /></button>
+          <button className="btn btn-sm btn-fantasma" onClick={aoFechar}><X size={18} /></button>
         </div>
-        <input autoFocus placeholder="Buscar pelo nome" className="mb-3 rounded border px-2 py-1.5" value={busca} onChange={(e) => setBusca(e.target.value)} />
-        {erro && <p className="text-sm text-red-600">{erro}</p>}
+        <input autoFocus placeholder="Buscar pelo nome" className="mb-3 campo" value={busca} onChange={(e) => setBusca(e.target.value)} />
+        {erro && <p className="text-sm text-chip-critico-texto">{erro}</p>}
         <div className="grid flex-1 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-5">
           {produtos.map((p) => {
             const on = !!marcados[p.id];
             return (
               <button key={p.id}
                 onClick={() => setMarcados((m) => { const n = { ...m }; if (on) delete n[p.id]; else n[p.id] = p; return n; })}
-                className={`rounded border-2 p-1 text-left text-xs ${on ? 'border-blue-600 bg-blue-50' : 'border-transparent'}`}>
+                className={`rounded-lg border-2 p-1 text-left text-xs ${on ? 'border-blue-500 bg-superficie-hover' : 'border-transparent'}`}>
                 <div className="flex h-20 items-center justify-center">{p.foto_url && <img src={p.foto_url} className="max-h-full max-w-full object-contain" />}</div>
                 <span className="line-clamp-2">{p.nome}</span>
               </button>
             );
           })}
-          {!produtos.length && <p className="col-span-full text-sm text-slate-500">Nenhum produto salvo ainda.</p>}
+          {!produtos.length && <p className="col-span-full text-sm text-texto-suave">Nenhum produto salvo ainda.</p>}
         </div>
         <div className="mt-3 flex justify-end">
           <button disabled={!Object.keys(marcados).length} onClick={() => aoEscolher(Object.values(marcados))}
-            className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-40">
+            className="btn btn-primario">
             Adicionar {Object.keys(marcados).length || ''}
           </button>
         </div>

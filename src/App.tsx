@@ -1,10 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
-import { LogOut } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import { configurado, supabase } from './lib/supabase.ts';
+import { aplicarTema, dentroDoHub, iniciarPonte, ouvirEstado, type EstadoHub } from './lib/hub.ts';
 import { useCatalogo } from './lib/dados.ts';
-import Login from './pages/Login.tsx';
-import CriarArtes, { type Rascunho } from './pages/CriarArtes.tsx';
+import LoginTeste from './pages/LoginTeste.tsx';
+import CriarArtes, { type Duplicacao } from './pages/CriarArtes.tsx';
 import Galeria from './pages/Galeria.tsx';
 import Produtos from './pages/Produtos.tsx';
 import Layouts from './pages/Layouts.tsx';
@@ -12,74 +12,116 @@ import Logos from './pages/Logos.tsx';
 
 const TesteRender = lazy(() => import('./pages/TesteRender.tsx'));
 
+const LOGIN_TESTE = import.meta.env.DEV || import.meta.env.VITE_LOGIN_TESTE === 'true';
+const URL_HUB = 'https://hub-tempreco.vercel.app';
+
 const ABAS = [
-  ['criar', 'Criar artes'],
-  ['galeria', 'Galeria'],
-  ['produtos', 'Produtos'],
-  ['layouts', 'Layouts'],
-  ['logos', 'Logos'],
+  ['criar', 'Criar artes', 'Monte a leva da semana: escolha o layout, cole as fotos e coloque os preços.'],
+  ['galeria', 'Galeria', 'Artes já salvas. Duplique para trocar só o preço ou o layout.'],
+  ['produtos', 'Produtos', 'Fotos e nomes guardados para reaproveitar.'],
+  ['layouts', 'Layouts', 'Fundos das campanhas e onde entram produtos e validade.'],
+  ['logos', 'Logos', 'Versões das logos de cada bandeira.'],
 ] as const;
 type Aba = (typeof ABAS)[number][0];
 
-function Sistema({ aoSair }: { aoSair: () => void }) {
+function Sistema() {
   const catalogo = useCatalogo();
   const [aba, setAba] = useState<Aba>('criar');
-  const [rascunho, setRascunho] = useState<Rascunho | null>(null);
-  const usarRascunho = useCallback(() => setRascunho(null), []);
+  const [duplicacao, setDuplicacao] = useState<Duplicacao | null>(null);
+  const usarDuplicacao = useCallback(() => setDuplicacao(null), []);
+  const [tema, setTema] = useState(document.documentElement.dataset.tema ?? 'escuro');
+  const info = ABAS.find((a) => a[0] === aba)!;
 
   return (
-    <div className="mx-auto max-w-6xl p-3 sm:p-6">
-      <header className="mb-4 flex flex-wrap items-center gap-2">
-        <h1 className="mr-4 text-lg font-bold">Criador de Artes</h1>
-        <nav className="flex flex-wrap gap-1">
-          {ABAS.map(([id, rotulo]) => (
-            <button key={id} onClick={() => setAba(id)}
-              className={`rounded px-3 py-1.5 text-sm ${aba === id ? 'bg-slate-900 text-white' : 'bg-white'}`}>{rotulo}</button>
-          ))}
-        </nav>
-        <button onClick={aoSair} title="Sair" className="ml-auto rounded p-2 text-slate-500"><LogOut size={18} /></button>
+    <main className="min-w-0 flex-1 p-4 text-texto md:p-6">
+      <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">Criador de Artes</h1>
+          <p className="mt-1 text-sm text-texto-suave">{info[2]}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <nav className="flex rounded-lg border border-borda bg-superficie p-1">
+            {ABAS.map(([id, rotulo]) => (
+              <button key={id} onClick={() => setAba(id)}
+                className={`rounded-md px-3 py-1.5 text-sm transition-colors ${aba === id ? 'bg-blue-600 text-white' : 'text-texto-suave hover:bg-superficie-hover hover:text-texto'}`}>
+                {rotulo}
+              </button>
+            ))}
+          </nav>
+          {!dentroDoHub && (
+            <button title="Trocar tema" className="btn btn-secundario p-2"
+              onClick={() => { const t = tema === 'escuro' ? 'claro' : 'escuro'; aplicarTema(t); setTema(t); }}>
+              {tema === 'escuro' ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+          )}
+        </div>
       </header>
       {catalogo.erro && (
-        <p className="mb-3 rounded bg-red-50 p-3 text-sm text-red-700">
-          Erro ao ler o banco: {catalogo.erro}. Se a mensagem fala de schema, o "artes" precisa estar liberado na API do Supabase.
+        <p className="mb-4 rounded-md border border-chip-critico-borda bg-chip-critico-fundo p-3 text-sm text-chip-critico-texto">
+          Erro ao ler o banco: {catalogo.erro}
         </p>
       )}
-      {/* a tela de criar fica montada para não perder o trabalho ao trocar de aba */}
-      <div hidden={aba !== 'criar'}><CriarArtes catalogo={catalogo} rascunho={rascunho} aoUsarRascunho={usarRascunho} /></div>
-      {aba === 'galeria' && <Galeria layouts={catalogo.layouts} aoDuplicar={(r) => { setRascunho(r); setAba('criar'); }} />}
-      {aba === 'produtos' && <Produtos />}
-      {aba === 'layouts' && <Layouts catalogo={catalogo} />}
-      {aba === 'logos' && <Logos catalogo={catalogo} />}
+      {catalogo.carregando && !catalogo.layouts.length ? (
+        <p className="text-sm text-texto-suave">Carregando...</p>
+      ) : (
+        <>
+          {/* a tela de criar fica montada para não perder o trabalho ao trocar de aba */}
+          <div hidden={aba !== 'criar'}>
+            <CriarArtes catalogo={catalogo} duplicacao={duplicacao} aoUsarDuplicacao={usarDuplicacao} ativo={aba === 'criar'} />
+          </div>
+          {aba === 'galeria' && <Galeria layouts={catalogo.layouts} aoDuplicar={(r) => { setDuplicacao(r); setAba('criar'); }} />}
+          {aba === 'produtos' && <Produtos />}
+          {aba === 'layouts' && <Layouts catalogo={catalogo} />}
+          {aba === 'logos' && <Logos catalogo={catalogo} />}
+        </>
+      )}
+    </main>
+  );
+}
+
+function Aviso({ titulo, texto, link }: { titulo: string; texto: string; link?: boolean }) {
+  return (
+    <div className="flex min-h-screen items-center justify-center p-6">
+      <div className="cartao max-w-md p-6 text-center">
+        <h1 className="text-lg font-semibold">{titulo}</h1>
+        <p className="mt-2 text-sm text-texto-suave">{texto}</p>
+        {link && <a href={URL_HUB} className="btn btn-primario mt-4">Abrir o Hub</a>}
+      </div>
     </div>
   );
 }
 
 export default function App() {
-  const [sessao, setSessao] = useState<Session | null | undefined>(undefined);
-  const [semAcesso, setSemAcesso] = useState(false);
+  const [estado, setEstado] = useState<EstadoHub>(dentroDoHub ? 'aguardando' : 'fora-do-hub');
+  const [logadoTeste, setLogadoTeste] = useState(false);
+  const [acesso, setAcesso] = useState<'verificando' | 'sim' | 'nao'>('verificando');
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => setSessao(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSessao(s));
-    return () => data.subscription.unsubscribe();
+    iniciarPonte();
+    return ouvirEstado(setEstado);
   }, []);
 
+  const conectado = estado === 'conectado' || logadoTeste;
+
   useEffect(() => {
-    if (!sessao) return;
-    supabase.rpc('tem_acesso').then(({ data }) => setSemAcesso(data !== true));
-  }, [sessao]);
+    if (!conectado) return;
+    setAcesso('verificando');
+    supabase.rpc('tem_acesso').then(({ data }) => setAcesso(data === true ? 'sim' : 'nao'));
+  }, [conectado]);
 
   if (import.meta.env.DEV && new URLSearchParams(location.search).has('teste'))
     return <Suspense fallback={null}><TesteRender /></Suspense>;
-  if (!configurado) return <p className="p-6">Faltam as variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY.</p>;
-  if (sessao === undefined) return null;
-  if (!sessao) return <Login />;
-  if (semAcesso)
-    return (
-      <div className="p-6 text-sm">
-        Seu usuário não tem acesso ao Criador de Artes (precisa ser admin no Hub ou ter a permissão marketing/artes).{' '}
-        <button className="underline" onClick={() => supabase.auth.signOut()}>Sair</button>
-      </div>
-    );
-  return <Sistema aoSair={() => supabase.auth.signOut()} />;
+  if (!configurado) return <Aviso titulo="Configuração incompleta" texto="Faltam as variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY." />;
+
+  if (estado === 'fora-do-hub' && !logadoTeste) {
+    if (LOGIN_TESTE) return <LoginTeste aoEntrar={() => setLogadoTeste(true)} />;
+    return <Aviso titulo="Abra pelo Hub" texto="O Criador de Artes funciona dentro do Hub, em Marketing." link />;
+  }
+  if (estado === 'aguardando') return <Aviso titulo="Aguardando o Hub…" texto="Conectando com a sua sessão." />;
+  if (estado === 'sem-resposta') return <Aviso titulo="A sessão do Hub não chegou" texto="Recarregue a página do Hub e abra o Criador de novo." />;
+  if (estado === 'sem-sessao') return <Aviso titulo="Sessão encerrada" texto="Entre de novo no Hub para continuar." />;
+  if (acesso === 'verificando') return <Aviso titulo="Carregando..." texto="Conferindo seu acesso." />;
+  if (acesso === 'nao')
+    return <Aviso titulo="Sem permissão para acessar" texto="Peça a um admin do Hub para ligar Marketing > Criador de Artes no seu usuário." />;
+  return <Sistema />;
 }

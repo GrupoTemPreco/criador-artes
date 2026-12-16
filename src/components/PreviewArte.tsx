@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import { desenharArte, type Caixas, type DadosRender } from '../lib/render.ts';
 import { montarDados } from '../lib/arte.ts';
-import type { Ajuste, ItemArte, Layout, Logo } from '../lib/types.ts';
+import { DESLOC_ZERO, normalizarAjuste, type Ajuste, type ItemArte, type Layout, type Logo, type Parte } from '../lib/types.ts';
 
 type Props = {
   layout: Layout;
@@ -11,57 +12,66 @@ type Props = {
   largura?: number;
   /** Sem isto, a prévia é só leitura. */
   aoAjustar?: (indice: number, ajuste: Ajuste) => void;
+  className?: string;
 };
 
-type Sel = { item: number; parte: 'foto' | 'texto' } | null;
+type Sel = { item: number; parte: Parte } | null;
 
-export default function PreviewArte({ layout, itens, validade, logos, largura = 320, aoAjustar }: Props) {
+const NOMES: Record<Parte, string> = { foto: 'Foto', nome: 'Nome', descricao: 'Descrição', preco: 'Preço', obs: 'Observação' };
+// ordem de clique: as partes pequenas por cima da foto
+const ORDEM_CLIQUE: Parte[] = ['obs', 'preco', 'nome', 'descricao', 'foto'];
+
+export default function PreviewArte({ layout, itens, validade, logos, largura = 320, aoAjustar, className = '' }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const caixas = useRef<Caixas>([]);
-  const [dados, setDados] = useState<DadosRender | null>(null);
+  const [base, setBase] = useState<Omit<DadosRender, 'itens' | 'validade'> | null>(null);
   const [erro, setErro] = useState('');
   const [sel, setSel] = useState<Sel>(null);
   const arraste = useRef<{ x: number; y: number; base: Ajuste } | null>(null);
 
+  // só recarrega imagens quando o conjunto de fotos muda (não a cada arraste)
+  const chaveFotos = useMemo(() => itens.map((i) => i.fotoUrl ?? '').join('|'), [itens]);
   useEffect(() => {
     let vivo = true;
     montarDados(layout, itens, validade, logos)
-      .then((d) => vivo && (setDados(d), setErro('')))
+      .then(({ itens: _i, validade: _v, ...resto }) => vivo && (setBase(resto), setErro('')))
       .catch((e) => vivo && setErro(e.message));
     return () => {
       vivo = false;
     };
-  }, [layout, itens, validade, logos]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout, chaveFotos, logos]);
 
   useEffect(() => {
-    if (!dados || !ref.current) return;
-    caixas.current = desenharArte(ref.current, { ...dados, selecionado: aoAjustar ? sel : null });
-  }, [dados, sel, aoAjustar]);
+    if (!base || !ref.current) return;
+    caixas.current = desenharArte(ref.current, { ...base, itens, validade, selecionado: aoAjustar ? sel : null });
+  }, [base, itens, validade, sel, aoAjustar]);
+
+  useEffect(() => {
+    if (sel && sel.item >= itens.length) setSel(null);
+  }, [itens.length, sel]);
 
   function ponto(e: React.PointerEvent) {
-    const c = ref.current!;
-    const r = c.getBoundingClientRect();
+    const r = ref.current!.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * layout.largura, y: ((e.clientY - r.top) / r.height) * layout.altura };
-  }
-
-  function dentro(p: { x: number; y: number }, r: { x: number; y: number; w: number; h: number } | null) {
-    return !!r && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
   }
 
   function aoApertar(e: React.PointerEvent) {
     if (!aoAjustar) return;
     const p = ponto(e);
     let achou: Sel = null;
-    caixas.current.forEach((c, i) => {
-      if (dentro(p, c.texto)) achou = { item: i, parte: 'texto' };
-    });
-    if (!achou)
+    for (const parte of ORDEM_CLIQUE) {
       caixas.current.forEach((c, i) => {
-        if (dentro(p, c.foto)) achou = { item: i, parte: 'foto' };
+        const r = c[parte];
+        const folga = 8;
+        if (!achou && r && p.x >= r.x - folga && p.x <= r.x + r.w + folga && p.y >= r.y - folga && p.y <= r.y + r.h + folga)
+          achou = { item: i, parte };
       });
+      if (achou) break;
+    }
     setSel(achou);
     if (achou) {
-      arraste.current = { ...p, base: { ...itens[(achou as { item: number }).item].ajuste } };
+      arraste.current = { ...p, base: normalizarAjuste(itens[(achou as { item: number }).item].ajuste) };
       (e.target as HTMLElement).setPointerCapture(e.pointerId);
     }
   }
@@ -69,50 +79,69 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
   function aoMover(e: React.PointerEvent) {
     if (!arraste.current || !sel || !aoAjustar) return;
     const p = ponto(e);
-    const dx = p.x - arraste.current.x;
-    const dy = p.y - arraste.current.y;
     const b = arraste.current.base;
-    aoAjustar(sel.item, sel.parte === 'foto' ? { ...b, fdx: b.fdx + dx, fdy: b.fdy + dy } : { ...b, tdx: b.tdx + dx, tdy: b.tdy + dy });
+    const d = b[sel.parte];
+    aoAjustar(sel.item, { ...b, [sel.parte]: { ...d, dx: d.dx + p.x - arraste.current.x, dy: d.dy + p.y - arraste.current.y } });
   }
 
-  const itemSel = sel ? itens[sel.item] : null;
+  function aoTeclar(e: React.KeyboardEvent) {
+    if (!sel || !aoAjustar) return;
+    const passo = e.shiftKey ? 10 : 2;
+    const mov: Record<string, [number, number]> = { ArrowLeft: [-passo, 0], ArrowRight: [passo, 0], ArrowUp: [0, -passo], ArrowDown: [0, passo] };
+    const m = mov[e.key];
+    if (e.key === 'Escape') return setSel(null);
+    if (!m) return;
+    e.preventDefault();
+    const aj = normalizarAjuste(itens[sel.item].ajuste);
+    const d = aj[sel.parte];
+    aoAjustar(sel.item, { ...aj, [sel.parte]: { ...d, dx: d.dx + m[0], dy: d.dy + m[1] } });
+  }
+
+  const ajSel = sel ? normalizarAjuste(itens[sel.item]?.ajuste) : null;
 
   return (
-    <div className="flex flex-col items-center gap-2">
-      {erro && <p className="text-sm text-red-600">{erro}</p>}
+    <div className={`flex flex-col gap-3 ${className}`}>
+      {erro && <p className="text-sm text-chip-critico-texto">{erro}</p>}
       <canvas
         ref={ref}
+        tabIndex={aoAjustar ? 0 : -1}
+        onKeyDown={aoTeclar}
         style={{ width: largura, aspectRatio: `${layout.largura} / ${layout.altura}` }}
-        className={`rounded shadow bg-white ${aoAjustar ? 'cursor-move touch-none' : ''}`}
+        className={`rounded-lg bg-white shadow-lg outline-none ${aoAjustar ? 'cursor-move touch-none focus-visible:ring-2 focus-visible:ring-blue-500' : ''}`}
         onPointerDown={aoApertar}
         onPointerMove={aoMover}
         onPointerUp={() => (arraste.current = null)}
       />
-      {aoAjustar && itemSel && sel && (
-        <div className="w-full rounded bg-white p-2 text-xs shadow">
-          <p className="mb-1 font-semibold">{itemSel.nome || 'Produto'} · {sel.parte === 'foto' ? 'foto' : 'texto e preço'}</p>
-          {sel.parte === 'foto' && (
-            <label className="flex items-center gap-2">
-              Tamanho
-              <input
-                type="range" min={0.4} max={1.8} step={0.02} value={itemSel.ajuste.escala} className="flex-1"
-                onChange={(e) => aoAjustar(sel.item, { ...itemSel.ajuste, escala: Number(e.target.value) })}
-              />
-            </label>
+      {aoAjustar && (
+        <div className="cartao p-3 text-sm" style={{ width: largura }}>
+          {sel && ajSel ? (
+            <>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="font-medium">
+                  {NOMES[sel.parte]} <span className="text-texto-suave">· {itens[sel.item]?.nome || 'Produto'}</span>
+                </span>
+                <button
+                  className="btn btn-sm btn-fantasma"
+                  onClick={() => aoAjustar(sel.item, { ...ajSel, [sel.parte]: { ...DESLOC_ZERO } })}
+                >
+                  <RotateCcw size={13} /> Voltar ao lugar
+                </button>
+              </div>
+              <label className="flex items-center gap-3 text-xs text-texto-suave">
+                Tamanho
+                <input
+                  type="range" min={0.4} max={2} step={0.02} value={ajSel[sel.parte].s} className="flex-1 accent-blue-600"
+                  onChange={(e) => aoAjustar(sel.item, { ...ajSel, [sel.parte]: { ...ajSel[sel.parte], s: Number(e.target.value) } })}
+                />
+                <span className="w-10 text-right tabular-nums">{Math.round(ajSel[sel.parte].s * 100)}%</span>
+              </label>
+              <p className="mt-2 text-xs text-texto-fraco">Arraste na arte ou use as setas do teclado (Shift move mais).</p>
+            </>
+          ) : (
+            <p className="text-xs text-texto-suave">Clique na foto, no nome, na descrição ou no preço para mover ou mudar o tamanho.</p>
           )}
-          <button
-            className="mt-1 text-blue-700 underline"
-            onClick={() =>
-              aoAjustar(sel.item, sel.parte === 'foto'
-                ? { ...itemSel.ajuste, fdx: 0, fdy: 0, escala: 1 }
-                : { ...itemSel.ajuste, tdx: 0, tdy: 0 })
-            }
-          >
-            Voltar à posição original
-          </button>
         </div>
       )}
-      {aoAjustar && !sel && <p className="text-xs text-slate-500">Toque na foto ou no preço para mover.</p>}
     </div>
   );
 }

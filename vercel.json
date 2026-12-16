@@ -1,4 +1,18 @@
 {
-  "functions": { "api/melhorar-foto.ts": { "maxDuration": 120 } },
-  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+  "functions": {
+    "api/melhorar-foto.ts": { "maxDuration": 120 },
+    "api/identificar-produto.ts": { "maxDuration": 60 }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "frame-ancestors 'self' https://hub-tempreco.vercel.app https://hub-temprego-git-criador-artes-grupotemprecos-projects.vercel.app http://localhost:3000"
+        }
+      ]
+    }
+  ],
+  "rewrites": [{ "source": "/((?!api/|assets/).*)", "destination": "/index.html" }]
 }

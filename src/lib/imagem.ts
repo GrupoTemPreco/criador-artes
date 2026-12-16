@@ -44,8 +44,8 @@ export async function aparar(blob: Blob): Promise<Blob> {
 /** Remove o fundo no próprio navegador (gratuito). O modelo (~40 MB) é baixado uma vez e fica em cache. */
 export async function removerFundo(blob: Blob): Promise<Blob> {
   const { removeBackground } = await import('@imgly/background-removal');
-  const entrada = await reduzir(blob, 1500);
-  const sem = await removeBackground(entrada, { model: 'isnet_fp16', output: { format: 'image/png' } });
+  const entrada = await reduzir(blob, 1024);
+  const sem = await removeBackground(entrada, { model: 'isnet_quint8', output: { format: 'image/png' } });
   return aparar(sem);
 }
 

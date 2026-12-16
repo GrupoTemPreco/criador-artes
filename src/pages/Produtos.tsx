@@ -4,12 +4,12 @@ import FotoItem from '../components/FotoItem.tsx';
 import { useProdutos } from '../components/BibliotecaModal.tsx';
 import { salvarProduto } from '../lib/dados.ts';
 import { supabase } from '../lib/supabase.ts';
-import { AJUSTE_ZERO, type ItemArte, type Produto } from '../lib/types.ts';
+import { ajusteZero, type ItemArte, type Produto } from '../lib/types.ts';
 
 function paraItem(p: Produto): ItemArte {
   return {
     chave: p.id, produtoId: p.id, nome: p.nome, descricao: p.descricao ?? '', precoDe: '', precoPor: '', observacao: '',
-    fotoUrl: p.foto_url, fotoOriginalUrl: p.foto_original_url, fotoOrigem: p.foto_origem, ajuste: AJUSTE_ZERO,
+    fotoUrl: p.foto_url, fotoOriginalUrl: p.foto_original_url, fotoOrigem: p.foto_origem, ajuste: ajusteZero(),
   };
 }
 
@@ -37,19 +37,19 @@ function Linha({ produto, aoMudar }: { produto: Produto; aoMudar: () => void }) 
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded border bg-white p-3 sm:flex-row">
+    <div className="cartao flex flex-col gap-3 p-3 sm:flex-row">
       <FotoItem item={item} aoMudar={(p) => setItem((i) => ({ ...i, ...p }))} />
       <div className="flex flex-1 flex-col gap-2">
-        <input className="rounded border px-2 py-1 text-sm" value={item.nome} onChange={(e) => setItem({ ...item, nome: e.target.value })} />
-        <input className="rounded border px-2 py-1 text-sm" placeholder="Descrição" value={item.descricao} onChange={(e) => setItem({ ...item, descricao: e.target.value })} />
+        <input className="campo py-1" value={item.nome} onChange={(e) => setItem({ ...item, nome: e.target.value })} />
+        <input className="campo py-1" placeholder="Descrição" value={item.descricao} onChange={(e) => setItem({ ...item, descricao: e.target.value })} />
         <div className="flex items-center gap-2">
           <button disabled={!alterado || estado === 'salvando'} onClick={salvar}
-            className="flex items-center gap-1 rounded bg-slate-900 px-3 py-1 text-sm text-white disabled:opacity-40">
+            className="btn btn-sm btn-primario">
             {estado === 'salvando' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Salvar
           </button>
-          <button onClick={excluir} className="ml-auto text-red-600"><Trash2 size={16} /></button>
+          <button onClick={excluir} className="ml-auto text-chip-critico-texto"><Trash2 size={16} /></button>
         </div>
-        {estado && estado !== 'salvando' && <p className="text-xs text-red-600">{estado}</p>}
+        {estado && estado !== 'salvando' && <p className="text-xs text-chip-critico-texto">{estado}</p>}
       </div>
     </div>
   );
@@ -60,9 +60,9 @@ export default function Produtos() {
   const { produtos, erro, recarregar } = useProdutos(busca);
   return (
     <div className="space-y-3">
-      <input placeholder="Buscar produto" className="w-full rounded border px-3 py-2" value={busca} onChange={(e) => setBusca(e.target.value)} />
-      {erro && <p className="text-sm text-red-600">{erro}</p>}
-      <p className="text-sm text-slate-500">{produtos.length} produto(s). Os produtos entram aqui automaticamente quando você salva artes.</p>
+      <input placeholder="Buscar produto" className="campo" value={busca} onChange={(e) => setBusca(e.target.value)} />
+      {erro && <p className="text-sm text-chip-critico-texto">{erro}</p>}
+      <p className="text-sm text-texto-suave">{produtos.length} produto(s). Os produtos entram aqui automaticamente quando você salva artes.</p>
       {produtos.map((p) => <Linha key={p.id + p.foto_url} produto={p} aoMudar={recarregar} />)}
     </div>
   );
