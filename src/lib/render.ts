@@ -1,5 +1,5 @@
 import { celulas, formatarPreco, trechos } from './formato.ts';
-import { ajusteZero, normalizarAjuste, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect } from './types.ts';
+import { ajusteZero, normalizarAjuste, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect, type Zona } from './types.ts';
 
 const cache = new Map<string, Promise<HTMLImageElement>>();
 
@@ -47,6 +47,8 @@ export type DadosRender = {
   mostrarGuias?: boolean;
   /** Linhas de alinhamento que aparecem enquanto arrasta. */
   linhas?: Linhas | null;
+  /** Guias destravadas (editando): substituem as guias salvas e aparecem com alças de tamanho. */
+  zonasEditando?: Zona[] | null;
 };
 
 export type Linhas = { x: number[]; y: number[] };
@@ -251,6 +253,74 @@ function contorno(ctx: CanvasRenderingContext2D, r: Rect) {
 
 type Partes = Partial<Record<Parte, Rect>>;
 
+/** Desenha um produto seguindo as guias travadas: cada parte dentro da sua caixa. */
+function porZonas(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, z: Zona, item: ItemArte, img: HTMLImageElement | undefined, k: number, grande: boolean): Partes {
+  const aj = normalizarAjuste(item.ajuste);
+  const fam = cfg.nome.fonte;
+  const nomeTxt = cfg.nome.maiusculo ? item.nome.toUpperCase() : item.nome;
+  const alinhar = grande ? 'center' : 'left';
+  const xDe = (r: Rect) => (alinhar === 'center' ? r.x + r.w / 2 : r.x);
+  const out: Partes = {};
+  // texto dentro da caixa: quebra na largura e diminui até caber na altura
+  const caber = (texto: string, r: Rect, tam: number, peso: number, familia: string, entre: number) => {
+    let m = medir(ctx, texto, r.w, tam, peso, familia, Math.max(1, Math.floor(r.h / (tam * entre))), entre);
+    let t = tam;
+    while (m.altura > r.h && t > tam * 0.4) {
+      t *= 0.92;
+      m = medir(ctx, texto, r.w, t, peso, familia, Math.max(1, Math.floor(r.h / (t * entre))), entre);
+    }
+    return m;
+  };
+  if (z.foto) out.foto = foto(ctx, img, z.foto, aj.foto);
+  if (z.nome) out.nome = bloco(ctx, caber(nomeTxt, z.nome, (grande ? 46 : 15) * k, grande ? 700 : 800, fam, 1.12), xDe(z.nome), z.nome.y, { peso: grande ? 700 : 800, familia: fam, cor: cfg.nome.cor, alinhar, entre: 1.12 }, aj.nome);
+  if (z.descricao && item.descricao) out.descricao = bloco(ctx, caber(item.descricao, z.descricao, (grande ? 42 : 14) * k, 400, fam, 1.15), xDe(z.descricao), z.descricao.y, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar }, aj.descricao);
+  if (z.preco) out.preco = preco(ctx, z.preco, aj.preco, item, Math.min(z.preco.h / (grande ? 190 : 72), z.preco.w / (grande ? 380 : 175)), grande, cfg);
+  if (z.obs && item.observacao) out.obs = bloco(ctx, caber(item.observacao, z.obs, (grande ? 20 : 11.5) * k, 500, 'Montserrat', 1.15), xDe(z.obs), z.obs.y, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar }, aj.obs);
+  return out;
+}
+
+/** Guias de partida quando ainda não há guias travadas: foto à esquerda, nome, descrição e preço à direita. */
+export function zonasPadrao(cfg: LayoutConfig, n: number): Zona[] {
+  return celulas(cfg.area, n).map((celula) => {
+    if (n === 1) {
+      const k = celula.w / 820;
+      const y0 = celula.y + 30 * k;
+      const nome = { x: celula.x + celula.w * 0.04, y: y0, w: celula.w * 0.92, h: 2 * 46 * k * 1.12 };
+      const descricao = { ...nome, y: nome.y + nome.h + 4 * k, h: 42 * k * 1.15 };
+      const topo = descricao.y + descricao.h + 36 * k;
+      const preco = { x: celula.x + celula.w - 380 * k, y: celula.y + celula.h - 200 * k, w: 380 * k, h: 190 * k };
+      return {
+        nome, descricao, preco,
+        foto: { x: celula.x, y: topo, w: celula.w * 0.8, h: celula.y + celula.h - topo - 20 * k },
+        obs: { x: preco.x, y: preco.y + preco.h + 8 * k, w: preco.w, h: 2 * 20 * k * 1.15 },
+      };
+    }
+    let cel = celula;
+    if (n === 2) {
+      const h = Math.min(cel.h, cel.w * 0.95);
+      cel = { ...cel, y: cel.y + (cel.h - h) / 2, h };
+    }
+    const k = Math.min(cel.w / 410, cel.h / 300);
+    const pad = cel.w * 0.035;
+    const largFoto = cel.w * 0.44;
+    const x = cel.x + pad + largFoto + cel.w * 0.04;
+    const w = Math.min(cel.x + cel.w - pad - x, 175 * k);
+    const nomeH = 3 * 15 * k * 1.12;
+    const descH = 2 * 14 * k * 1.15;
+    const tagH = 72 * k;
+    const gap = 12 * k;
+    const y = cel.y + (cel.h - (nomeH + descH + gap + tagH)) / 2;
+    const preco = { x, y: y + nomeH + descH + gap, w, h: tagH };
+    return {
+      foto: { x: cel.x + pad, y: cel.y + pad, w: largFoto, h: cel.h - pad * 2 },
+      nome: { x, y, w, h: nomeH },
+      descricao: { x, y: y + nomeH, w, h: descH },
+      preco,
+      obs: { x, y: preco.y + tagH + 4 * k, w, h: 2 * 11.5 * k * 1.15 },
+    };
+  });
+}
+
 /** Produto sozinho na arte: nome no topo, foto grande, etiqueta grande no canto. */
 function umProduto(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, cel: Rect, item: ItemArte, img: HTMLImageElement | undefined): Partes {
   const aj = normalizarAjuste(item.ajuste);
@@ -362,9 +432,15 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
 
   const n = d.itens.length;
   const cels = celulas(cfg.area, n);
+  const zonas = d.zonasEditando ?? cfg.zonas?.[String(n)] ?? null;
   const passada = () =>
     d.itens.map((item, i) => {
       const img = item.fotoUrl ? d.fotos.get(item.fotoUrl) : undefined;
+      const z = zonas?.[i];
+      if (z) {
+        const k = n === 1 ? cels[i].w / 820 : Math.min(cels[i].w / 410, cels[i].h / 300);
+        return porZonas(ctx, cfg, z, item, img, k, n === 1);
+      }
       return n === 1 ? umProduto(ctx, cfg, cels[i], item, img) : produtoNaGrade(ctx, cfg, cels[i], n, item, img);
     });
   camada = 'fotos';
@@ -372,7 +448,11 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
   camada = 'textos';
   const caixas: Caixas = passada();
 
-  if (d.mostrarGuias) {
+  if (d.zonasEditando) {
+    desenharGuias(ctx, d.zonasEditando, true);
+  } else if (d.mostrarGuias && zonas) {
+    desenharGuias(ctx, zonas);
+  } else if (d.mostrarGuias) {
     camada = 'medir';
     const originais = d.itens;
     d.itens = originais.map((i) => ({ ...i, ajuste: ajusteZero() }));
@@ -390,13 +470,16 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
   return caixas;
 }
 
+/** Tamanho (px do layout) da alça de redimensionar a guia. */
+export const ALCA = 16;
+
 const COR_GUIA: Record<Parte, string> = {
   foto: '#0ea5e9', nome: '#a855f7', descricao: '#8b5cf6', preco: '#f97316', obs: '#64748b',
 };
 const ROTULO_GUIA: Record<Parte, string> = { foto: 'Produto', nome: 'Nome', descricao: 'Descrição', preco: 'Preço', obs: 'Obs.' };
 
 /** Caixas tracejadas com o nome de cada área no lugar sugerido. */
-function desenharGuias(ctx: CanvasRenderingContext2D, caixas: Caixas) {
+function desenharGuias(ctx: CanvasRenderingContext2D, caixas: Caixas, editando = false) {
   ctx.save();
   for (const c of caixas) {
     for (const parte of ['foto', 'nome', 'descricao', 'preco', 'obs'] as Parte[]) {
@@ -406,10 +489,18 @@ function desenharGuias(ctx: CanvasRenderingContext2D, caixas: Caixas) {
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = cor;
-      ctx.fillStyle = cor + '14';
+      ctx.fillStyle = cor + (editando ? '26' : '14');
       ctx.fillRect(r.x, r.y, r.w, r.h);
       ctx.strokeRect(r.x, r.y, r.w, r.h);
       ctx.setLineDash([]);
+      if (editando) {
+        // alça de tamanho no canto de baixo à direita
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = cor;
+        ctx.lineWidth = 2;
+        ctx.fillRect(r.x + r.w - ALCA / 2, r.y + r.h - ALCA / 2, ALCA, ALCA);
+        ctx.strokeRect(r.x + r.w - ALCA / 2, r.y + r.h - ALCA / 2, ALCA, ALCA);
+      }
       const rotulo = ROTULO_GUIA[parte];
       ctx.font = '600 11px Arial';
       const w = ctx.measureText(rotulo).width + 8;

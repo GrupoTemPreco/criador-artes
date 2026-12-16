@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { desenharArte, type Caixas, type DadosRender, type Linhas } from '../lib/render.ts';
+import { ALCA, desenharArte, type Caixas, type DadosRender, type Linhas } from '../lib/render.ts';
 import { celulas } from '../lib/formato.ts';
 import { montarDados } from '../lib/arte.ts';
-import { DESLOC_ZERO, normalizarAjuste, type Ajuste, type ItemArte, type Layout, type Logo, type Parte, type Rect } from '../lib/types.ts';
+import { DESLOC_ZERO, normalizarAjuste, type Ajuste, type ItemArte, type Layout, type Logo, type Parte, type Rect, type Zona } from '../lib/types.ts';
 
 type Props = {
   layout: Layout;
@@ -15,6 +15,9 @@ type Props = {
   aoAjustar?: (indice: number, ajuste: Ajuste) => void;
   /** Mostra as áreas sugeridas (Produto, Nome, Descrição, Preço). */
   mostrarGuias?: boolean;
+  /** Guias destravadas: arrastar e redimensionar as caixas em vez das peças. */
+  zonasEditando?: Zona[] | null;
+  aoMudarZonas?: (z: Zona[]) => void;
   className?: string;
 };
 
@@ -43,7 +46,7 @@ const NOMES: Record<Parte, string> = { foto: 'Foto', nome: 'Nome', descricao: 'D
 // ordem de clique: as partes pequenas por cima da foto
 const ORDEM_CLIQUE: Parte[] = ['obs', 'preco', 'nome', 'descricao', 'foto'];
 
-export default function PreviewArte({ layout, itens, validade, logos, largura = 320, aoAjustar, mostrarGuias, className = '' }: Props) {
+export default function PreviewArte({ layout, itens, validade, logos, largura = 320, aoAjustar, mostrarGuias, zonasEditando, aoMudarZonas, className = '' }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const caixas = useRef<Caixas>([]);
   const [base, setBase] = useState<Omit<DadosRender, 'itens' | 'validade'> | null>(null);
@@ -51,6 +54,7 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
   const [sel, setSel] = useState<Sel>(null);
   const arraste = useRef<{ x: number; y: number; base: Ajuste; caixa: Rect } | null>(null);
   const [linhas, setLinhas] = useState<Linhas | null>(null);
+  const arrasteZona = useRef<{ x: number; y: number; i: number; parte: Parte; modo: 'mover' | 'tamanho'; r: Rect } | null>(null);
 
   // só recarrega imagens quando o conjunto de fotos muda (não a cada arraste)
   const chaveFotos = useMemo(() => itens.map((i) => i.fotoUrl ?? '').join('|'), [itens]);
@@ -68,9 +72,10 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
   useEffect(() => {
     if (!base || !ref.current) return;
     caixas.current = desenharArte(ref.current, {
-      ...base, itens, validade, selecionado: aoAjustar ? sel : null, mostrarGuias: !!aoAjustar && mostrarGuias, linhas,
+      ...base, itens, validade, selecionado: aoAjustar && !zonasEditando ? sel : null, mostrarGuias: !!aoAjustar && mostrarGuias, linhas,
+      zonasEditando: zonasEditando ?? null,
     });
-  }, [base, itens, validade, sel, aoAjustar, mostrarGuias, linhas]);
+  }, [base, itens, validade, sel, aoAjustar, mostrarGuias, linhas, zonasEditando]);
 
   useEffect(() => {
     if (sel && sel.item >= itens.length) setSel(null);
@@ -81,7 +86,65 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
     return { x: ((e.clientX - r.left) / r.width) * layout.largura, y: ((e.clientY - r.top) / r.height) * layout.altura };
   }
 
+  function alvosDeAlinhamento(ignorar: (i: number, parte: Parte) => boolean, caixasBase: Caixas) {
+    const cfg = layout.config;
+    const alvosX = [layout.largura / 2, cfg.area.x, cfg.area.x + cfg.area.w, cfg.area.x + cfg.area.w / 2];
+    const alvosY = [cfg.area.y, cfg.area.y + cfg.area.h, cfg.area.y + cfg.area.h / 2];
+    for (const c of celulas(cfg.area, itens.length)) {
+      alvosX.push(c.x + c.w / 2);
+      alvosY.push(c.y + c.h / 2);
+    }
+    caixasBase.forEach((c, i) =>
+      (Object.keys(c) as Parte[]).forEach((parte) => {
+        const r = c[parte];
+        if (!r || ignorar(i, parte)) return;
+        alvosX.push(r.x, r.x + r.w / 2, r.x + r.w);
+        alvosY.push(r.y, r.y + r.h / 2, r.y + r.h);
+      }),
+    );
+    return { alvosX, alvosY };
+  }
+
+  function apertarZona(e: React.PointerEvent) {
+    if (!zonasEditando) return;
+    const p = ponto(e);
+    const folga = ALCA;
+    for (const parte of ORDEM_CLIQUE)
+      for (let i = 0; i < zonasEditando.length; i++) {
+        const r = zonasEditando[i][parte];
+        if (!r) continue;
+        const naAlca = Math.abs(p.x - (r.x + r.w)) <= folga && Math.abs(p.y - (r.y + r.h)) <= folga;
+        const dentro = p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
+        if (naAlca || dentro) {
+          arrasteZona.current = { ...p, i, parte, modo: naAlca ? 'tamanho' : 'mover', r: { ...r } };
+          (e.target as HTMLElement).setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+  }
+
+  function moverZona(e: React.PointerEvent) {
+    const a = arrasteZona.current;
+    if (!a || !zonasEditando || !aoMudarZonas) return;
+    const p = ponto(e);
+    let dx = p.x - a.x;
+    let dy = p.y - a.y;
+    let novo: Rect;
+    if (a.modo === 'mover') {
+      const { alvosX, alvosY } = alvosDeAlinhamento((i, parte) => i === a.i && parte === a.parte, zonasEditando as Caixas);
+      const g = e.altKey ? { dx: 0, dy: 0, linhas: null } : grudar({ ...a.r, x: a.r.x + dx, y: a.r.y + dy }, alvosX, alvosY, 7 * (layout.largura / largura));
+      dx += g.dx;
+      dy += g.dy;
+      setLinhas(g.linhas && (g.linhas.x.length || g.linhas.y.length) ? g.linhas : null);
+      novo = { ...a.r, x: a.r.x + dx, y: a.r.y + dy };
+    } else {
+      novo = { ...a.r, w: Math.max(24, a.r.w + dx), h: Math.max(16, a.r.h + dy) };
+    }
+    aoMudarZonas(zonasEditando.map((z, i) => (i === a.i ? { ...z, [a.parte]: novo } : z)));
+  }
+
   function aoApertar(e: React.PointerEvent) {
+    if (zonasEditando) return apertarZona(e);
     if (!aoAjustar) return;
     const p = ponto(e);
     let achou: Sel = null;
@@ -103,27 +166,13 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
   }
 
   function aoMover(e: React.PointerEvent) {
+    if (zonasEditando) return moverZona(e);
     if (!arraste.current || !sel || !aoAjustar) return;
     const p = ponto(e);
     const { base: b, caixa } = arraste.current;
     let mx = p.x - arraste.current.x;
     let my = p.y - arraste.current.y;
-    // alvos de alinhamento
-    const cfg = layout.config;
-    const alvosX = [layout.largura / 2, cfg.area.x, cfg.area.x + cfg.area.w, cfg.area.x + cfg.area.w / 2];
-    const alvosY = [cfg.area.y, cfg.area.y + cfg.area.h, cfg.area.y + cfg.area.h / 2];
-    for (const c of celulas(cfg.area, itens.length)) {
-      alvosX.push(c.x + c.w / 2);
-      alvosY.push(c.y + c.h / 2);
-    }
-    caixas.current.forEach((c, i) =>
-      (Object.keys(c) as Parte[]).forEach((parte) => {
-        const r = c[parte];
-        if (!r || (i === sel.item && parte === sel.parte)) return;
-        alvosX.push(r.x, r.x + r.w / 2, r.x + r.w);
-        alvosY.push(r.y, r.y + r.h / 2, r.y + r.h);
-      }),
-    );
+    const { alvosX, alvosY } = alvosDeAlinhamento((i, parte) => i === sel.item && parte === sel.parte, caixas.current);
     const tol = 7 * (layout.largura / largura);
     const g = e.altKey ? { dx: 0, dy: 0, linhas: null } : grudar({ ...caixa, x: caixa.x + mx, y: caixa.y + my }, alvosX, alvosY, tol);
     mx += g.dx;
@@ -161,12 +210,17 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
         onPointerMove={aoMover}
         onPointerUp={() => {
           arraste.current = null;
+          arrasteZona.current = null;
           setLinhas(null);
         }}
       />
       {aoAjustar && (
         <div className="cartao p-3 text-sm" style={{ width: largura }}>
-          {sel && ajSel ? (
+          {zonasEditando ? (
+            <p className="text-xs text-texto-suave">
+              <b className="text-texto">Guias destravadas.</b> Arraste as caixas para mudar o lugar e puxe o quadradinho do canto para mudar o tamanho. Depois clique em <b className="text-texto">Travar guias</b>.
+            </p>
+          ) : sel && ajSel ? (
             <>
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="font-medium">

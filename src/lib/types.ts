@@ -17,6 +17,9 @@ export type EstiloTexto = {
   maiusculo: boolean;
 };
 
+/** Caixas de uma vaga de produto (onde ficam foto, nome, descrição, preço e observação). */
+export type Zona = Partial<Record<'foto' | 'nome' | 'descricao' | 'preco' | 'obs', Rect>>;
+
 export type LayoutConfig = {
   /** Área onde os produtos são distribuídos. */
   area: Rect;
@@ -28,6 +31,8 @@ export type LayoutConfig = {
   descricaoCor: string;
   precoCor: string;
   precoDobraCor: string;
+  /** Guias travadas pela usuária: posição de cada parte por quantidade de produtos ("1".."6") e por produto. */
+  zonas?: Record<string, Zona[]>;
   /** Quantos produtos por arte vêm marcados ao escolher o layout. */
   produtosPadrao?: number;
   /** Logo desenhada pelo código (opcional; os layouts atuais já têm a logo na arte). */

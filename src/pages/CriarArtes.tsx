@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, FolderPlus, LayoutTemplate, Library, Loader2, PencilLine, Scissors, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, FolderPlus, LayoutTemplate, Library, Loader2, Lock, PencilLine, RotateCcw, Scissors, Trash2, Unlock, Upload, X } from 'lucide-react';
 import FotoItem, { calcularSemFundo } from '../components/FotoItem.tsx';
 import PreviewArte from '../components/PreviewArte.tsx';
 import BibliotecaModal from '../components/BibliotecaModal.tsx';
@@ -7,7 +7,9 @@ import { agrupar, textoValidade } from '../lib/formato.ts';
 import { baixarZip } from '../lib/arte.ts';
 import { apagarRascunho, lerRascunho, salvarRascunho } from '../lib/rascunho.ts';
 import { criarPasta, salvarArtes, salvarProduto, usePastas, type ArteSalva, type useCatalogo } from '../lib/dados.ts';
-import { ajusteZero, type ItemArte, type Produto } from '../lib/types.ts';
+import { ajusteZero, type ItemArte, type Produto, type Zona } from '../lib/types.ts';
+import { zonasPadrao } from '../lib/render.ts';
+import { supabase } from '../lib/supabase.ts';
 
 /** Vem da Galeria ao duplicar uma arte. */
 export type Duplicacao = { layoutId: string; itens: ItemArte[]; validade: string; porArte: number; editarId?: string | null; pastaId?: string | null };
@@ -69,6 +71,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const [rascunhoLido, setRascunhoLido] = useState(false);
   const [mostrarGuias, setMostrarGuias] = useState(true);
   const [arrastandoArquivo, setArrastandoArquivo] = useState(false);
+  const [zonasEdit, setZonasEdit] = useState<Zona[] | null>(null);
+  const [salvandoGuias, setSalvandoGuias] = useState(false);
   const inputArquivos = useRef<HTMLInputElement>(null);
   const largEditor = useLarguraEditor();
 
@@ -281,6 +285,38 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   }
 
   const ocupado = tirandoFundo.length > 0;
+  const nAtual = grupos[atual]?.length ?? porArte;
+  const guiasSalvas = !!layout?.config.zonas?.[String(nAtual)];
+
+  // trocar de layout, de quantidade ou de arte cancela a edição das guias
+  useEffect(() => {
+    setZonasEdit(null);
+  }, [layoutId, porArte, atual]);
+
+  function destravarGuias() {
+    if (!layout) return;
+    setMostrarGuias(true);
+    setZonasEdit(layout.config.zonas?.[String(nAtual)] ?? zonasPadrao(layout.config, nAtual));
+  }
+
+  /** Grava as guias no layout (valem para todas as artes dele com essa quantidade de produtos). */
+  async function gravarGuias(zonas: Zona[] | null) {
+    if (!layout) return;
+    setSalvandoGuias(true);
+    const todas = { ...(layout.config.zonas ?? {}) };
+    if (zonas) todas[String(nAtual)] = zonas;
+    else delete todas[String(nAtual)];
+    const { error } = await supabase
+      .from('layouts')
+      .update({ config: { ...layout.config, zonas: todas }, updated_at: new Date().toISOString() })
+      .eq('id', layout.id);
+    setSalvandoGuias(false);
+    if (error) return setErro('Não consegui salvar as guias: ' + error.message);
+    // as peças voltam para dentro das guias
+    setItens((l) => l.map((i) => ({ ...i, ajuste: ajusteZero() })));
+    setZonasEdit(null);
+    await catalogo.recarregar();
+  }
 
   async function escolherPasta(valor: string) {
     if (valor !== '__nova') return setPastaId(valor || null);
@@ -421,14 +457,37 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
               Arte {grupos.length ? `${atual + 1} de ${grupos.length}` : ''}
             </h2>
             <label className={`chip cursor-pointer ${mostrarGuias ? 'chip-info' : ''} border-borda`} title="Mostra onde fica o produto, o nome, a descrição e o preço">
-              <input type="checkbox" className="accent-blue-500" checked={mostrarGuias} onChange={(e) => setMostrarGuias(e.target.checked)} />
+              <input type="checkbox" className="accent-blue-500" checked={mostrarGuias || !!zonasEdit} disabled={!!zonasEdit} onChange={(e) => setMostrarGuias(e.target.checked)} />
               <LayoutTemplate size={12} /> Guias
             </label>
+            {layout && grupos.length > 0 && !zonasEdit && (
+              <button className="btn btn-sm btn-secundario" onClick={destravarGuias} title={`Ajustar as guias deste layout com ${nAtual} produto(s) por arte`}>
+                <Unlock size={13} /> Destravar
+              </button>
+            )}
             <button disabled={!layout || !itens.length || !!salvando || ocupado || pendencias > 0} onClick={salvar} className="btn btn-sucesso">
               {salvando ? <Loader2 className="animate-spin" size={16} /> : <Download size={16} />}
               {salvando || (editarId ? 'Salvar alterações' : 'Salvar e baixar tudo')}
             </button>
           </div>
+          {zonasEdit && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-chip-atencao-borda bg-chip-atencao-fundo px-3 py-2 text-xs text-chip-atencao-texto">
+              <span className="mr-auto">Guias de "{layout?.nome}" com {nAtual} produto(s) por arte.</span>
+              <button className="btn btn-sm btn-fantasma" onClick={() => setZonasEdit(null)}>Cancelar</button>
+              {guiasSalvas && (
+                <button className="btn btn-sm btn-fantasma" disabled={salvandoGuias} title="Apaga as guias salvas e volta à montagem automática"
+                  onClick={() => confirm('Voltar às guias automáticas deste layout?') && void gravarGuias(null)}>
+                  <RotateCcw size={13} /> Automático
+                </button>
+              )}
+              <button className="btn btn-sm btn-primario" disabled={salvandoGuias} onClick={() => void gravarGuias(zonasEdit)}>
+                {salvandoGuias ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />} Travar guias
+              </button>
+            </div>
+          )}
+          {!zonasEdit && guiasSalvas && (
+            <p className="mb-2 flex items-center gap-1 text-xs text-texto-fraco"><Lock size={12} /> Usando as guias travadas deste layout.</p>
+          )}
           <label className="mb-3 flex items-center gap-2 text-xs text-texto-suave">
             <FolderPlus size={14} /> Pasta na galeria
             <select className="campo w-auto flex-1 py-1 text-xs" value={pastaId ?? ''} onChange={(e) => void escolherPasta(e.target.value)}>
@@ -449,6 +508,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                 key={atual}
                 layout={layout} itens={grupos[atual]} validade={validade} logos={logos} largura={largEditor}
                 mostrarGuias={mostrarGuias}
+                zonasEditando={zonasEdit}
+                aoMudarZonas={setZonasEdit}
                 aoAjustar={(idx, ajuste) => mudar(grupos[atual][idx].chave, { ajuste })}
               />
               {grupos.length > 1 && (
