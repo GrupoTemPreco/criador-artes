@@ -1,0 +1,4 @@
+{
+  "functions": { "api/melhorar-foto.ts": { "maxDuration": 120 } },
+  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/index.html" }]
+}
