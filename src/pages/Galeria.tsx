@@ -251,6 +251,7 @@ export default function Galeria({ catalogo, pastaAberta, aoAbrirPasta, aoDuplica
       editarId: editar ? a.id : null,
       pastaId: a.pasta_id,
       marca: a.marca ?? null,
+      guias: a.guias ?? null,
     });
   }
 

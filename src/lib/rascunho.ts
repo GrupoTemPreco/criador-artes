@@ -1,4 +1,4 @@
-import type { ItemArte, Marca } from './types.ts';
+import type { ItemArte, Marca, Zona } from './types.ts';
 
 /** Rascunho da tela Criar artes, guardado no navegador (IndexedDB aceita as fotos em Blob).
  * Dentro do Hub o iframe recarrega ao trocar de ferramenta; sem isso o trabalho se perderia. */
@@ -9,6 +9,10 @@ export type Rascunho = {
   marca?: Marca | null;
   layoutId: string;
   porArte: number;
+  /** Quantidade por arte, quando não é igual para todas. */
+  caps?: number[];
+  /** Guias próprias da arte aberta da galeria. */
+  zonasArte?: Record<string, Zona[] | null> | null;
   data: string;
   validade: string;
   itens: ItemArte[];

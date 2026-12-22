@@ -17,8 +17,13 @@ export type EstiloTexto = {
   maiusculo: boolean;
 };
 
+/** al = alinhamento padrão do texto nesta caixa. segue = desce quando o texto de cima cresce (até a pessoa mover a caixa). */
+export type CaixaGuia = Rect & { al?: 'left' | 'center' | 'right'; segue?: boolean };
 /** Caixas de uma vaga de produto (onde ficam foto, nome, descrição, preço e observação). */
-export type Zona = Partial<Record<'foto' | 'nome' | 'descricao' | 'preco' | 'obs', Rect>>;
+export type Zona = Partial<Record<'foto' | 'nome' | 'descricao' | 'preco' | 'obs', CaixaGuia>>;
+
+/** Guias usadas por uma arte salva (zonas null = montagem automática). Assim, mudar as guias do layout não mexe nas artes prontas. */
+export type GuiasArte = { zonas: Zona[] | null };
 
 export type LayoutConfig = {
   /** Área onde os produtos são distribuídos. */
@@ -31,7 +36,7 @@ export type LayoutConfig = {
   descricaoCor: string;
   precoCor: string;
   precoDobraCor: string;
-  /** Guias travadas pela usuária: posição de cada parte por quantidade de produtos ("1".."6") e por produto. */
+  /** Guias mudadas pela usuária: posição de cada parte por quantidade de produtos ("1".."6") e por produto. */
   zonas?: Record<string, Zona[]>;
   /** Quantos produtos por arte vêm marcados ao escolher o layout. */
   produtosPadrao?: number;
@@ -57,7 +62,8 @@ export type Layout = {
   slug: string | null;
   nome: string;
   tema: string | null;
-  bandeira_id: string;
+  /** null = layout sem bandeira (serve para qualquer loja). */
+  bandeira_id: string | null;
   fundo_url: string;
   largura: number;
   altura: number;
@@ -80,8 +86,8 @@ export type Produto = {
 export type Parte = 'foto' | 'nome' | 'descricao' | 'preco' | 'obs';
 /** Deslocamento (px do layout) e escala de uma parte. */
 export type Alinhamento = 'left' | 'center' | 'right';
-/** al = alinhamento do texto escolhido na mão (sem ele, vale o do modelo). */
-export type Desloc = { dx: number; dy: number; s: number; al?: Alinhamento };
+/** al = alinhamento do texto escolhido na mão (sem ele, vale o do modelo). r = giro em graus (só a foto). */
+export type Desloc = { dx: number; dy: number; s: number; al?: Alinhamento; r?: number };
 /** Ajuste manual feito arrastando na prévia. */
 export type Ajuste = Record<Parte, Desloc>;
 
@@ -119,6 +125,7 @@ export type Criativo = {
   validade: string | null;
   imagem_url: string | null;
   marca?: Marca | null;
+  guias?: GuiasArte | null;
   created_at: string;
 };
 
@@ -142,15 +149,18 @@ export function normalizarAjuste(a: unknown): Ajuste {
   }
   for (const p of PARTES) {
     const d = o[p] as Partial<Desloc> | undefined;
-    if (d) z[p] = { dx: d.dx ?? 0, dy: d.dy ?? 0, s: d.s ?? 1, ...(d.al ? { al: d.al } : {}) };
+    if (d) z[p] = { dx: d.dx ?? 0, dy: d.dy ?? 0, s: d.s ?? 1, ...(d.al ? { al: d.al } : {}), ...(d.r ? { r: d.r } : {}) };
   }
   return z;
 }
 
-/** Volta as peças ao lugar sugerido, mantendo o alinhamento de texto escolhido. */
+/** Volta as peças ao lugar sugerido, mantendo o alinhamento de texto e o giro da foto. */
 export function zerarPosicoes(a: unknown): Ajuste {
   const atual = normalizarAjuste(a);
   const z = ajusteZero();
-  for (const p of PARTES) if (atual[p].al) z[p].al = atual[p].al;
+  for (const p of PARTES) {
+    if (atual[p].al) z[p].al = atual[p].al;
+    if (atual[p].r) z[p].r = atual[p].r;
+  }
   return z;
 }

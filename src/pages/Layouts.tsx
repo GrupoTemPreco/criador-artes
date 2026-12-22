@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
-import { Loader2, Plus } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { Loader2, Plus, RotateCcw } from 'lucide-react';
 import PreviewArte from '../components/PreviewArte.tsx';
 import { enviarArquivo, novoId, supabase } from '../lib/supabase.ts';
-import { ajusteZero, type ItemArte, type Layout, type LayoutConfig, type Rect } from '../lib/types.ts';
+import { ajusteZero, type ItemArte, type Layout, type LayoutConfig, type Rect, type Zona } from '../lib/types.ts';
 import type { useCatalogo } from '../lib/dados.ts';
 
 const CONFIG_PADRAO: LayoutConfig = {
@@ -16,9 +16,9 @@ const CONFIG_PADRAO: LayoutConfig = {
   logo: null,
 };
 
-const EXEMPLO: ItemArte[] = [1, 2, 3, 4].map((i) => ({
+const EXEMPLO: ItemArte[] = [1, 2, 3, 4, 5, 6].map((i) => ({
   chave: 'ex' + i, produtoId: null, nome: 'Produto exemplo ' + i, descricao: '90G', precoDe: '8,99', precoPor: '5,99',
-  observacao: '', fotoUrl: null, fotoOriginalUrl: null, fotoOrigem: 'original', ajuste: ajusteZero(),
+  observacao: 'Limite de 2 por cliente', fotoUrl: null, fotoOriginalUrl: null, fotoOrigem: 'original', ajuste: ajusteZero(),
 }));
 
 type Modo = 'area' | 'validade' | 'logo';
@@ -35,7 +35,9 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
   const [modo, setModo] = useState<Modo>('area');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState('');
-  const [qtd, setQtd] = useState(4);
+  const [qtdEscolhida, setQtd] = useState(() => (inicial ?? { max_produtos: 4 }).max_produtos);
+  const qtd = Math.max(1, Math.min(qtdEscolhida, l.max_produtos || 1));
+  const exemplo = useMemo(() => EXEMPLO.slice(0, qtd), [qtd]);
   const desenho = useRef<{ x: number; y: number } | null>(null);
   const caixa = useRef<HTMLDivElement>(null);
   const LARG = 300;
@@ -43,6 +45,14 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
   const cfg = l.config;
 
   const setCfg = (c: Partial<LayoutConfig>) => setL((x) => ({ ...x, config: { ...x.config, ...c } }));
+
+  /** Guias para artes com "qtd" produtos. null = montagem automática dentro da área. */
+  function mudarGuias(z: Zona[] | null) {
+    const zonas = { ...(cfg.zonas ?? {}) };
+    if (z) zonas[String(qtd)] = z;
+    else delete zonas[String(qtd)];
+    setCfg({ zonas });
+  }
 
   function ponto(e: React.PointerEvent) {
     const r = caixa.current!.getBoundingClientRect();
@@ -90,7 +100,8 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
         <label className="block">Nome<input className={`${inp} w-full`} value={l.nome} onChange={(e) => setL({ ...l, nome: e.target.value })} /></label>
         <label className="block">Tema<input className={`${inp} w-full`} placeholder="Dia do Idoso" value={l.tema ?? ''} onChange={(e) => setL({ ...l, tema: e.target.value })} /></label>
         <div className="flex gap-2">
-          <label>Bandeira<select className={`${inp} block`} value={l.bandeira_id} onChange={(e) => setL({ ...l, bandeira_id: e.target.value })}>
+          <label>Bandeira<select className={`${inp} block`} value={l.bandeira_id ?? ''} onChange={(e) => setL({ ...l, bandeira_id: e.target.value || null })}>
+            <option value="">Sem bandeira</option>
             {catalogo.bandeiras.map((b) => <option key={b.id} value={b.id}>{b.nome}</option>)}</select></label>
           <label>Máx. produtos<input type="number" min={1} max={6} className={`${inp} block w-20`} value={l.max_produtos} onChange={(e) => setL({ ...l, max_produtos: Number(e.target.value) })} /></label>
           <label className="flex items-end gap-1"><input type="checkbox" checked={l.ativo} onChange={(e) => setL({ ...l, ativo: e.target.checked })} /> Ativo</label>
@@ -141,7 +152,8 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
         <fieldset className="space-y-1 rounded-lg border border-borda p-2">
           <legend className="px-1 text-xs">Logo desenhada pelo sistema</legend>
           <label className="flex items-center gap-1"><input type="checkbox" checked={!!cfg.logo} onChange={(e) => setCfg({ logo: e.target.checked ? { x: 300, y: 1450, w: 300, h: 110, logoId: 'auto' } : null })} /> Usar (deixe desligado se a logo já está no fundo)</label>
-          {cfg.logo && (
+          {cfg.logo && !l.bandeira_id && <p className="text-xs text-texto-suave">Layout sem bandeira: nenhuma logo aparece. Esta área marca onde ela entra quando você duplicar uma pasta trocando a bandeira.</p>}
+          {cfg.logo && l.bandeira_id && (
             <select className={inp} value={cfg.logo.logoId} onChange={(e) => setCfg({ logo: { ...cfg.logo!, logoId: e.target.value } })}>
               <option value="auto">Automático (pela cor do fundo)</option>
               {logosBandeira.map((g) => <option key={g.id} value={g.id}>{g.nome}</option>)}
@@ -179,10 +191,22 @@ function Editor({ inicial, catalogo, aoFechar }: { inicial: Layout | null; catal
 
       {l.fundo_url && (
         <div>
-          <label className="mb-1 block text-xs text-texto-suave">Prévia com
-            <select className="campo ml-1 inline w-auto py-0.5 text-xs" value={qtd} onChange={(e) => setQtd(Number(e.target.value))}>
-              {[1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}</select> produto(s)</label>
-          <PreviewArte layout={l} itens={EXEMPLO.concat(EXEMPLO).slice(0, qtd)} validade={cfg.validade ? cfg.validadeModelo.replaceAll('{dia}', 'quarta-feira').replaceAll('{data}', '14/10').replaceAll('{data_completa}', '14/10/2026') : ''} logos={catalogo.logos} largura={300} />
+          <h3 className="text-sm font-semibold">Onde fica cada coisa</h3>
+          <p className="mb-2 max-w-[340px] text-xs text-texto-suave">Arraste a foto, o nome, a descrição, o preço e a observação. O quadradinho no canto muda o tamanho da caixa. Cada quantidade de produtos tem as suas guias.</p>
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-texto-suave" style={{ width: 340 }}>
+            Arte com
+            <span className="flex gap-1">
+              {Array.from({ length: Math.min(6, Math.max(1, l.max_produtos || 1)) }, (_, i) => i + 1).map((n) => (
+                <button key={n} type="button" aria-label={`Guias com ${n} produto(s)`} onClick={() => setQtd(n)} className={`btn btn-sm w-7 px-0 ${qtd === n ? 'btn-primario' : 'btn-secundario'}`}>{n}</button>
+              ))}
+            </span>
+            produto(s)
+            {cfg.zonas?.[String(qtd)] && (
+              <button type="button" className="btn btn-sm btn-fantasma ml-auto" title="Apaga as guias desta quantidade e volta à montagem automática dentro da área" onClick={() => mudarGuias(null)}><RotateCcw size={13} /> Automático</button>
+            )}
+          </div>
+          <PreviewArte layout={l} itens={exemplo} validade={cfg.validade ? cfg.validadeModelo.replaceAll('{dia}', 'quarta-feira').replaceAll('{data}', '14/10').replaceAll('{data_completa}', '14/10/2026') : ''} logos={catalogo.logos} largura={340} mostrarGuias aoMudarZonas={mudarGuias} />
+          {cfg.zonas?.[String(qtd)] && <p className="mt-2 max-w-[340px] text-xs text-texto-fraco">Com guias próprias, mudar a área dos produtos não mexe mais nesta quantidade.</p>}
         </div>
       )}
     </div>
@@ -200,7 +224,7 @@ export default function Layouts({ catalogo }: { catalogo: ReturnType<typeof useC
           <button key={l.id} onClick={() => setEditando(l)} className={`cartao p-2 text-left text-xs hover:bg-superficie-hover ${l.ativo ? '' : 'opacity-50'}`}>
             <img src={l.fundo_url} className="w-full rounded" />
             <span className="mt-1 block font-medium">{l.nome}</span>
-            <span className="text-texto-suave">{catalogo.bandeiras.find((b) => b.id === l.bandeira_id)?.nome} · até {l.max_produtos}</span>
+            <span className="text-texto-suave">{catalogo.bandeiras.find((b) => b.id === l.bandeira_id)?.nome ?? 'Sem bandeira'} · até {l.max_produtos}</span>
           </button>
         ))}
       </div>

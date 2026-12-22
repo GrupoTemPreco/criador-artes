@@ -1,5 +1,5 @@
 import { celulas, formatarPreco, trechos } from './formato.ts';
-import { normalizarAjuste, zerarPosicoes, type Alinhamento, type BlocoInstagram, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect, type Zona } from './types.ts';
+import { ajusteZero, normalizarAjuste, type CaixaGuia, type Alinhamento, type BlocoInstagram, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect, type Zona } from './types.ts';
 
 const cache = new Map<string, Promise<HTMLImageElement>>();
 
@@ -47,14 +47,17 @@ export type DadosRender = {
   mostrarGuias?: boolean;
   /** Linhas de alinhamento que aparecem enquanto arrasta. */
   linhas?: Linhas | null;
-  /** Guias destravadas (editando): substituem as guias salvas e aparecem com alças de tamanho. */
-  zonasEditando?: Zona[] | null;
+  /** Guias sendo arrastadas agora: valem no lugar das do layout. */
+  zonasVivas?: Zona[] | null;
+  /** Guias destravadas: aparecem com alças de tamanho. */
+  comAlcas?: boolean;
 };
 
 export type Linhas = { x: number[]; y: number[] };
 
-/** Duas passadas: primeiro todas as fotos, depois textos e preços (assim um preço nunca fica embaixo da foto vizinha). */
-let camada: 'fotos' | 'textos' | 'medir' = 'textos';
+/** 'zonas' não desenha: devolve a caixa inteira de cada parte na montagem automática (ponto de partida das guias).
+ * Duas passadas: primeiro todas as fotos, depois textos e preços (assim um preço nunca fica embaixo da foto vizinha). */
+let camada: 'fotos' | 'textos' | 'zonas' = 'textos';
 
 function fonte(peso: number, tam: number, familia: string) {
   return `${peso} ${Math.round(tam * 10) / 10}px "${familia}"`;
@@ -77,7 +80,7 @@ function quebrar(ctx: CanvasRenderingContext2D, texto: string, larg: number): st
   return linhas;
 }
 
-type Medida = { linhas: string[]; tam: number; altura: number; largura: number };
+type Medida = { linhas: string[]; tam: number; altura: number; largura: number; /** altura com o máximo de linhas */ hMax: number };
 
 /** Quebra o texto e reduz a fonte até caber em maxLinhas. */
 function medir(
@@ -89,7 +92,7 @@ function medir(
     const linhas = quebrar(ctx, texto, larg);
     if (linhas.length <= maxLinhas || t < tam * 0.55) {
       const largura = Math.max(0, ...linhas.map((l) => ctx.measureText(l).width));
-      return { linhas, tam: t, altura: linhas.length * t * entre, largura };
+      return { linhas, tam: t, altura: linhas.length * t * entre, largura, hMax: maxLinhas * tam * entre };
     }
     t *= 0.92;
   }
@@ -115,7 +118,8 @@ function bloco(ctx: CanvasRenderingContext2D, m: Medida, x: number, y: number, e
 }
 
 /** Bloco dentro de uma coluna (x, w): respeita o alinhamento escolhido ou, sem escolha, o padrão. */
-function blocoNaColuna(ctx: CanvasRenderingContext2D, m: Medida, col: { x: number; w: number }, y: number, e: EstiloBloco, d: Desloc) {
+function blocoNaColuna(ctx: CanvasRenderingContext2D, m: Medida, col: { x: number; w: number }, y: number, e: EstiloBloco, d: Desloc): CaixaGuia | undefined {
+  if (camada === 'zonas') return { x: col.x, y, w: col.w, h: m.hMax, al: e.alinhar };
   const al = d.al ?? e.alinhar;
   const x = al === 'left' ? col.x : al === 'center' ? col.x + col.w / 2 : col.x + col.w;
   return bloco(ctx, m, x, y, { ...e, alinhar: al }, d);
@@ -279,6 +283,7 @@ function preco(ctx: CanvasRenderingContext2D, base: Rect, d: Desloc, item: ItemA
 }
 
 function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement | undefined, caixa: Rect, d: Desloc): Rect {
+  if (camada === 'zonas') return caixa;
   const c = { x: caixa.x + d.dx, y: caixa.y + d.dy, w: caixa.w, h: caixa.h };
   if (!img) {
     if (camada === 'fotos') {
@@ -291,8 +296,24 @@ function foto(ctx: CanvasRenderingContext2D, img: HTMLImageElement | undefined, 
   const w = img.naturalWidth * s;
   const h = img.naturalHeight * s;
   const r = { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h };
-  if (camada === 'fotos') ctx.drawImage(img, r.x, r.y, r.w, r.h);
-  return r;
+  if (!d.r) {
+    if (camada === 'fotos') ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    return r;
+  }
+  const ang = (d.r * Math.PI) / 180;
+  const cx = r.x + w / 2;
+  const cy = r.y + h / 2;
+  if (camada === 'fotos') {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    ctx.drawImage(img, -w / 2, -h / 2, w, h);
+    ctx.restore();
+  }
+  // caixa reta em volta da foto girada, para clicar e alinhar
+  const bw = Math.abs(w * Math.cos(ang)) + Math.abs(h * Math.sin(ang));
+  const bh = Math.abs(w * Math.sin(ang)) + Math.abs(h * Math.cos(ang));
+  return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
 }
 
 function contorno(ctx: CanvasRenderingContext2D, r: Rect) {
@@ -304,9 +325,9 @@ function contorno(ctx: CanvasRenderingContext2D, r: Rect) {
   ctx.restore();
 }
 
-type Partes = Partial<Record<Parte, Rect>>;
+type Partes = Partial<Record<Parte, CaixaGuia>>;
 
-/** Desenha um produto seguindo as guias travadas: cada parte dentro da sua caixa. */
+/** Desenha um produto seguindo as guias: cada parte dentro da sua caixa. */
 function porZonas(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, z: Zona, item: ItemArte, img: HTMLImageElement | undefined, k: number, grande: boolean): Partes {
   const aj = normalizarAjuste(item.ajuste);
   const fam = cfg.nome.fonte;
@@ -315,62 +336,41 @@ function porZonas(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, z: Zona, ite
   const out: Partes = {};
   // texto dentro da caixa: quebra na largura e diminui até caber na altura
   const caber = (texto: string, r: Rect, tam: number, peso: number, familia: string, entre: number) => {
-    let m = medir(ctx, texto, r.w, tam, peso, familia, Math.max(1, Math.floor(r.h / (tam * entre))), entre);
+    let m = medir(ctx, texto, r.w, tam, peso, familia, Math.max(1, Math.floor(r.h / (tam * entre) + 0.02)), entre);
     let t = tam;
-    while (m.altura > r.h && t > tam * 0.4) {
+    while (m.altura > r.h + 0.5 && t > tam * 0.4) {
       t *= 0.92;
-      m = medir(ctx, texto, r.w, t, peso, familia, Math.max(1, Math.floor(r.h / (t * entre))), entre);
+      m = medir(ctx, texto, r.w, t, peso, familia, Math.max(1, Math.floor(r.h / (t * entre) + 0.02)), entre);
     }
     return m;
   };
   if (z.foto) out.foto = foto(ctx, img, z.foto, aj.foto);
-  if (z.nome) out.nome = blocoNaColuna(ctx, caber(nomeTxt, z.nome, (grande ? 46 : 15) * k, grande ? 700 : 800, fam, 1.12), z.nome, z.nome.y, { peso: grande ? 700 : 800, familia: fam, cor: cfg.nome.cor, alinhar, entre: 1.12 }, aj.nome);
-  if (z.descricao && item.descricao) out.descricao = blocoNaColuna(ctx, caber(item.descricao, z.descricao, (grande ? 42 : 14) * k, 400, fam, 1.15), z.descricao, z.descricao.y, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar }, aj.descricao);
-  if (z.preco) out.preco = preco(ctx, z.preco, aj.preco, item, Math.min(z.preco.h / (grande ? 190 : 72), z.preco.w / (grande ? 380 : 175)), grande, cfg);
-  if (z.obs && item.observacao) out.obs = blocoNaColuna(ctx, caber(item.observacao, z.obs, (grande ? 20 : 11.5) * k, 500, 'Montserrat', 1.15), z.obs, z.obs.y, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar }, aj.obs);
+  // caixas "segue": se o texto de cima ficou mais alto que o normal, empurram para baixo em vez de sobrepor
+  let fundo = -Infinity;
+  const lado = (a: Rect, b?: Rect) => !!b && a.x < b.x + b.w && b.x < a.x + a.w;
+  const topo = (r: CaixaGuia, acima?: CaixaGuia) => (r.segue && acima && r.y > acima.y && lado(r, acima) ? Math.max(r.y, fundo) : r.y);
+  if (z.nome) {
+    const m = caber(nomeTxt, z.nome, (grande ? 46 : 15) * k, grande ? 700 : 800, fam, 1.12);
+    out.nome = blocoNaColuna(ctx, m, z.nome, z.nome.y, { peso: grande ? 700 : 800, familia: fam, cor: cfg.nome.cor, alinhar: z.nome.al ?? alinhar, entre: 1.12 }, aj.nome);
+    fundo = z.nome.y + m.altura;
+  }
+  if (z.descricao && item.descricao) {
+    const m = caber(item.descricao, z.descricao, (grande ? 42 : 14) * k, 400, fam, 1.15);
+    const y = topo(z.descricao, z.nome);
+    out.descricao = blocoNaColuna(ctx, m, z.descricao, y, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: z.descricao.al ?? alinhar }, aj.descricao);
+    if (z.descricao.segue) fundo = Math.max(fundo, y + m.altura);
+  }
+  let desceu = 0;
+  if (z.preco) {
+    const y = topo(z.preco, z.nome);
+    desceu = y - z.preco.y;
+    out.preco = preco(ctx, { ...z.preco, y }, aj.preco, item, Math.min(z.preco.h / (grande ? 190 : 72), z.preco.w / (grande ? 380 : 175)), grande, cfg);
+  }
+  if (z.obs && item.observacao) {
+    const y = z.obs.y + (z.obs.segue ? desceu : 0);
+    out.obs = blocoNaColuna(ctx, caber(item.observacao, z.obs, (grande ? 20 : 11.5) * k, 500, 'Montserrat', 1.15), z.obs, y, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar: z.obs.al ?? alinhar }, aj.obs);
+  }
   return out;
-}
-
-/** Guias de partida quando ainda não há guias travadas: foto à esquerda, nome, descrição e preço à direita. */
-export function zonasPadrao(cfg: LayoutConfig, n: number): Zona[] {
-  return celulas(cfg.area, n).map((celula) => {
-    if (n === 1) {
-      const k = celula.w / 820;
-      const y0 = celula.y + 30 * k;
-      const nome = { x: celula.x + celula.w * 0.04, y: y0, w: celula.w * 0.92, h: 2 * 46 * k * 1.12 };
-      const descricao = { ...nome, y: nome.y + nome.h + 4 * k, h: 42 * k * 1.15 };
-      const topo = descricao.y + descricao.h + 36 * k;
-      const preco = { x: celula.x + celula.w - 380 * k, y: celula.y + celula.h - 200 * k, w: 380 * k, h: 190 * k };
-      return {
-        nome, descricao, preco,
-        foto: { x: celula.x, y: topo, w: celula.w * 0.8, h: celula.y + celula.h - topo - 20 * k },
-        obs: { x: preco.x, y: preco.y + preco.h + 8 * k, w: preco.w, h: 2 * 20 * k * 1.15 },
-      };
-    }
-    let cel = celula;
-    if (n === 2) {
-      const h = Math.min(cel.h, cel.w * 0.95);
-      cel = { ...cel, y: cel.y + (cel.h - h) / 2, h };
-    }
-    const k = Math.min(cel.w / 410, cel.h / 300);
-    const pad = cel.w * 0.035;
-    const largFoto = cel.w * 0.44;
-    const x = cel.x + pad + largFoto + cel.w * 0.04;
-    const w = Math.min(cel.x + cel.w - pad - x, 175 * k);
-    const nomeH = 3 * 15 * k * 1.12;
-    const descH = 2 * 14 * k * 1.15;
-    const tagH = 72 * k;
-    const gap = 12 * k;
-    const y = cel.y + (cel.h - (nomeH + descH + gap + tagH)) / 2;
-    const preco = { x, y: y + nomeH + descH + gap, w, h: tagH };
-    return {
-      foto: { x: cel.x + pad, y: cel.y + pad, w: largFoto, h: cel.h - pad * 2 },
-      nome: { x, y, w, h: nomeH },
-      descricao: { x, y: y + nomeH, w, h: descH },
-      preco,
-      obs: { x, y: preco.y + tagH + 4 * k, w, h: 2 * 11.5 * k * 1.15 },
-    };
-  });
 }
 
 /** Produto sozinho na arte: nome no topo, foto grande, etiqueta grande no canto. */
@@ -392,7 +392,7 @@ function umProduto(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, cel: Rect, 
   out.descricao = blocoNaColuna(ctx, mDesc, col, yDesc, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'center' }, aj.descricao);
   const tag = { x: cel.x + cel.w - 380 * k, y: cel.y + cel.h - 200 * k, w: 380 * k, h: 190 * k };
   out.preco = preco(ctx, tag, aj.preco, item, k, true, cfg);
-  if (item.observacao) {
+  if (item.observacao || camada === 'zonas') {
     const mObs = medir(ctx, item.observacao, cel.w * 0.6, 20 * k, 500, 'Montserrat', 2);
     out.obs = blocoNaColuna(ctx, mObs, { x: tag.x + tag.w - cel.w * 0.6, w: cel.w * 0.6 }, tag.y + tag.h + 8 * k, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar: 'right' }, aj.obs);
   }
@@ -449,15 +449,15 @@ function produtoNaGrade(
     out.descricao = blocoNaColuna(ctx, mDesc, { x, w: largTexto }, y + mNome.altura, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'left' }, aj.descricao);
   }
   out.preco = preco(ctx, tag, aj.preco, item, k, false, cfg);
-  if (item.observacao) {
+  if (item.observacao || camada === 'zonas') {
     const mObs = medir(ctx, item.observacao, tag.w * 1.3, 11.5 * k, 500, 'Montserrat', 2);
     out.obs = blocoNaColuna(ctx, mObs, tag, tag.y + tag.h + 4 * k, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar: 'left' }, aj.obs);
   }
   return out;
 }
 
-/** Desenha a arte no canvas (no tamanho do layout × escala). Retorna as caixas de cada parte para arrastar. */
-export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSaida = 1): Caixas {
+/** Desenha a arte no canvas (no tamanho do layout × escala). Retorna as caixas do que foi desenhado e as guias em uso. */
+export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSaida = 1): { caixas: Caixas; zonas: Zona[] } {
   const { layout, fundo } = d;
   const cfg = layout.config;
   const w = Math.round(layout.largura * escalaSaida);
@@ -486,12 +486,12 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
 
   const n = d.itens.length;
   const cels = celulas(cfg.area, n);
-  const zonas = d.zonasEditando ?? cfg.zonas?.[String(n)] ?? null;
+  const zonas = d.zonasVivas ?? cfg.zonas?.[String(n)] ?? null;
   const passada = () =>
     d.itens.map((item, i) => {
       const img = item.fotoUrl ? d.fotos.get(item.fotoUrl) : undefined;
       const z = zonas?.[i];
-      if (z) {
+      if (z && camada !== 'zonas') {
         const k = n === 1 ? cels[i].w / 820 : Math.min(cels[i].w / 410, cels[i].h / 300);
         return porZonas(ctx, cfg, z, item, img, k, n === 1);
       }
@@ -502,18 +502,24 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
   camada = 'textos';
   const caixas: Caixas = passada();
 
-  if (d.zonasEditando) {
-    desenharGuias(ctx, d.zonasEditando, true);
-  } else if (d.mostrarGuias && zonas) {
-    desenharGuias(ctx, zonas);
-  } else if (d.mostrarGuias) {
-    camada = 'medir';
+  let guias = zonas;
+  if (!guias) {
+    camada = 'zonas';
     const originais = d.itens;
-    d.itens = originais.map((i) => ({ ...i, ajuste: zerarPosicoes(i.ajuste) }));
-    const padrao = passada();
+    d.itens = originais.map((i) => ({ ...i, ajuste: ajusteZero() }));
+    guias = passada().map(({ foto, nome, descricao, preco, obs }) => ({
+      foto,
+      nome,
+      descricao: descricao && { ...descricao, segue: true },
+      preco: preco && { ...preco, segue: true },
+      obs: obs && { ...obs, segue: true },
+    }));
     d.itens = originais;
     camada = 'textos';
-    desenharGuias(ctx, padrao);
+  }
+  if (d.mostrarGuias) {
+    const comTexto = guias.map((g, i) => ({ ...g, descricao: d.itens[i]?.descricao ? g.descricao : undefined, obs: d.itens[i]?.observacao ? g.obs : undefined }));
+    desenharGuias(ctx, comTexto, d.comAlcas);
   }
   if (d.linhas) desenharLinhas(ctx, d.linhas, layout.largura, layout.altura);
 
@@ -521,7 +527,7 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
     const r = caixas[d.selecionado.item]?.[d.selecionado.parte];
     if (r) contorno(ctx, r);
   }
-  return caixas;
+  return { caixas, zonas: guias };
 }
 
 /** Tamanho (px do layout) da alça de redimensionar a guia. */
@@ -558,12 +564,14 @@ function desenharGuias(ctx: CanvasRenderingContext2D, caixas: Caixas, editando =
       const rotulo = ROTULO_GUIA[parte];
       ctx.font = '600 11px Arial';
       const w = ctx.measureText(rotulo).width + 8;
+      // descrição e preço ficam colados no texto de cima: etiqueta à direita para não tampar o começo dele
+      const xr = parte === 'foto' || parte === 'nome' ? r.x : r.x + r.w - w;
       ctx.fillStyle = cor;
-      ctx.fillRect(r.x, r.y - 15, w, 15);
+      ctx.fillRect(xr, r.y - 15, w, 15);
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(rotulo, r.x + 4, r.y - 7.5);
+      ctx.fillText(rotulo, xr + 4, r.y - 7.5);
     }
   }
   ctx.restore();
@@ -605,7 +613,8 @@ export function luminancia(fundo: HTMLImageElement, r: Rect, largura: number, al
 }
 
 /** Alinhamento que o texto usa quando nada foi escolhido (para marcar o botão certo). */
-export function alinhamentoPadrao(parte: Parte, n: number, comGuias: boolean): Alinhamento {
+export function alinhamentoPadrao(parte: Parte, n: number, zona?: Zona | null): Alinhamento {
+  if (zona) return zona[parte]?.al ?? (n === 1 ? 'center' : 'left');
   if (n !== 1) return 'left';
-  return parte === 'obs' && !comGuias ? 'right' : 'center';
+  return parte === 'obs' ? 'right' : 'center';
 }

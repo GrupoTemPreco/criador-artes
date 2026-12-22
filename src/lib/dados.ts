@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { enviarArquivo, novoId, supabase } from './supabase.ts';
 import { exportarPNG, itensParaSalvar, nomeArquivo } from './arte.ts';
-import type { Bandeira, Criativo, ItemArte, Layout, Logo, Marca, Pasta } from './types.ts';
+import { guiasEmUso } from './marca.ts';
+import type { Bandeira, Criativo, ItemArte, Layout, LayoutConfig, Logo, Marca, Pasta } from './types.ts';
 
 export function useCatalogo() {
   const [bandeiras, setBandeiras] = useState<Bandeira[]>([]);
@@ -29,7 +30,12 @@ export function useCatalogo() {
     void recarregar();
   }, [recarregar]);
 
-  return { bandeiras, layouts, logos, erro, carregando, recarregar };
+  /** Troca as guias de um layout na tela na hora (quem chama grava no banco). */
+  const trocarConfig = useCallback((id: string, config: LayoutConfig) => {
+    setLayouts((l) => l.map((x) => (x.id === id ? { ...x, config } : x)));
+  }, []);
+
+  return { bandeiras, layouts, logos, erro, carregando, recarregar, trocarConfig };
 }
 
 /** Grava (ou atualiza) o produto na biblioteca e devolve o item com URLs definitivas. */
@@ -102,6 +108,7 @@ export async function salvarArtes(
       validade,
       imagem_url: url,
       marca: opcoes.marca ?? null,
+      guias: guiasEmUso(layout, itens.length),
     };
     const { error } = editando
       ? await supabase.from('criativos').update({ ...linha, updated_at: new Date().toISOString() }).eq('id', id)
@@ -134,7 +141,7 @@ export async function gravarArteMontada(a: ArteMontada, logos: Logo[], lote: str
   const id = 'id' in destino ? destino.id : novoId();
   // caminho novo a cada gravação: o navegador guarda as imagens por 1 ano
   const url = await enviarArquivo(`criativos/${lote}/${id}.png`, blob);
-  const linha = { layout_id: a.layoutId, itens: itensParaSalvar(a.itens), validade: a.validade, imagem_url: url, marca: a.marca };
+  const linha = { layout_id: a.layoutId, itens: itensParaSalvar(a.itens), validade: a.validade, imagem_url: url, marca: a.marca, guias: guiasEmUso(a.layout, a.itens.length) };
   const { error } = 'id' in destino
     ? await supabase.from('criativos').update({ ...linha, updated_at: new Date().toISOString() }).eq('id', id)
     : await supabase.from('criativos').insert({ id, lote, pasta_id: destino.novaNaPasta, ...linha });
@@ -144,7 +151,7 @@ export async function gravarArteMontada(a: ArteMontada, logos: Logo[], lote: str
 /** Cópia igual: aproveita a imagem já pronta. */
 export async function copiarArte(a: Criativo, lote: string, pastaId: string | null) {
   const { error } = await supabase.from('criativos').insert({
-    id: novoId(), lote, pasta_id: pastaId, layout_id: a.layout_id, itens: a.itens, validade: a.validade, imagem_url: a.imagem_url, marca: a.marca ?? null,
+    id: novoId(), lote, pasta_id: pastaId, layout_id: a.layout_id, itens: a.itens, validade: a.validade, imagem_url: a.imagem_url, marca: a.marca ?? null, guias: a.guias ?? null,
   });
   if (error) throw new Error('Erro ao copiar arte: ' + error.message);
 }

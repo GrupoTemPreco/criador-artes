@@ -78,9 +78,49 @@ export function celulas(area: Rect, n: number): Rect[] {
   return out;
 }
 
-/** Quebra a lista em grupos de "porArte". */
-export function agrupar<T>(lista: T[], porArte: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < lista.length; i += porArte) out.push(lista.slice(i, i + porArte));
+/** Capacidade de cada arte para "total" produtos: respeita as escolhidas e completa com o padrão. */
+export function capacidades(escolhidas: number[], total: number, padrao: number): number[] {
+  const out: number[] = [];
+  let soma = 0;
+  for (const c of escolhidas) {
+    if (soma >= total) break;
+    out.push(c);
+    soma += c;
+  }
+  while (soma < total) {
+    out.push(padrao);
+    soma += padrao;
+  }
   return out;
+}
+
+/** Divide a lista conforme a capacidade de cada arte. */
+export function dividir<T>(lista: T[], caps: number[]): T[][] {
+  const out: T[][] = [];
+  let i = 0;
+  for (const c of caps) {
+    if (i >= lista.length) break;
+    out.push(lista.slice(i, i + c));
+    i += c;
+  }
+  return out;
+}
+
+/** Muda a quantidade de uma arte só. Diminuindo, os que sobram viram uma arte logo depois; aumentando, puxa da seguinte. As outras ficam como estão. */
+export function mudarCapacidade(caps: number[], total: number, arte: number, n: number): number[] {
+  const reais = caps.map((c, i) => Math.min(c, total - caps.slice(0, i).reduce((a, b) => a + b, 0)));
+  const out = [...caps];
+  const real = reais[arte];
+  out[arte] = n;
+  if (n < real) {
+    out.splice(arte + 1, 0, real - n);
+    return out;
+  }
+  let falta = n - real;
+  for (let j = arte + 1; j < out.length && falta > 0; j++) {
+    const leva = Math.min(falta, reais[j]);
+    out[j] = leva === reais[j] ? 0 : out[j] - leva;
+    falta -= leva;
+  }
+  return out.filter((c) => c > 0);
 }

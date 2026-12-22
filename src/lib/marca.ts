@@ -1,4 +1,4 @@
-import type { Bandeira, Layout, Marca, Rect } from './types.ts';
+import type { Bandeira, GuiasArte, Layout, Marca, Rect, Zona } from './types.ts';
 
 type SemMarca = { fundo: string; logo: Rect; instagram: (Rect & { cor: string }) | null };
 
@@ -18,7 +18,7 @@ const SEM_MARCA: Record<string, SemMarca> = Object.fromEntries(
 
 /** O fundo tem a logo antiga colada nele e não há versão limpa: a nova ficaria junto com a antiga. */
 export function logoPresaNoFundo(layout: Layout) {
-  return !SEM_MARCA[layout.fundo_url] && !layout.config.logo;
+  return !!layout.bandeira_id && !SEM_MARCA[layout.fundo_url] && !layout.config.logo;
 }
 
 /** Posição de partida da logo (e do @) ao trocar a bandeira de um layout. */
@@ -49,6 +49,22 @@ export function aplicarMarca(layout: Layout, marca: Marca | null | undefined): L
     fundo_url: SEM_MARCA[layout.fundo_url]?.fundo ?? layout.fundo_url,
     config: { ...layout.config, logo: { ...marca.logo, logoId: marca.logoId }, instagram: marca.instagram },
   };
+}
+
+/** Layout com as guias próprias de uma arte (null numa quantidade = montagem automática). */
+export function aplicarGuias(layout: Layout, guias: Record<string, Zona[] | null> | null | undefined): Layout {
+  if (!guias || !Object.keys(guias).length) return layout;
+  const zonas = { ...(layout.config.zonas ?? {}) };
+  for (const [n, z] of Object.entries(guias)) {
+    if (z) zonas[n] = z;
+    else delete zonas[n];
+  }
+  return { ...layout, config: { ...layout.config, zonas } };
+}
+
+/** Guias que uma arte com n produtos está usando neste layout (para gravar junto com ela). */
+export function guiasEmUso(layout: Layout, n: number): GuiasArte {
+  return { zonas: layout.config.zonas?.[String(n)] ?? null };
 }
 
 const chaveNome = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();

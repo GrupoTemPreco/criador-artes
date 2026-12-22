@@ -4,9 +4,9 @@ import CaixaMovel from '../components/CaixaMovel.tsx';
 import PreviewArte from '../components/PreviewArte.tsx';
 import { copiarArte, criarPasta, gravarArteMontada, type ArteMontada, type useCatalogo } from '../lib/dados.ts';
 import { textoPeriodo, textoValidade } from '../lib/formato.ts';
-import { aplicarMarca, layoutEquivalente, logoPresaNoFundo, marcaPadrao } from '../lib/marca.ts';
+import { aplicarGuias, aplicarMarca, layoutEquivalente, logoPresaNoFundo, marcaPadrao } from '../lib/marca.ts';
 import { novoId } from '../lib/supabase.ts';
-import { normalizarAjuste, zerarPosicoes, type Criativo, type ItemArte, type Layout, type Marca, type Pasta } from '../lib/types.ts';
+import { normalizarAjuste, zerarPosicoes, type Criativo, type ItemArte, type Layout, type Marca, type Pasta, type Zona } from '../lib/types.ts';
 
 export type Troca = 'nada' | 'layout' | 'validade' | 'bandeira';
 export type Operacao =
@@ -35,9 +35,9 @@ function hoje() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** Mesma área e mesmas guias: o que foi ajustado na mão continua valendo no outro layout. */
+/** Mesma área: as posições da arte continuam valendo no outro layout. */
 function mesmaMontagem(a: Layout, b: Layout) {
-  const chave = (l: Layout) => JSON.stringify([l.largura, l.altura, l.config.area, l.config.zonas ?? null]);
+  const chave = (l: Layout) => JSON.stringify([l.largura, l.altura, l.config.area]);
   return chave(a) === chave(b);
 }
 
@@ -62,6 +62,9 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
   const [de, setDe] = useState(hoje());
   const [ate, setAte] = useState(hoje());
   const [texto, setTexto] = useState(() => textoPeriodo(hoje(), hoje()));
+  /** Mover vale para uma arte ou para todas do mesmo layout com a mesma quantidade de produtos. */
+  const [moverTodas, setMoverTodas] = useState(false);
+  const [guiasNovas, setGuiasNovas] = useState<Record<string, Zona[]>>({});
   const [edicoes, setEdicoes] = useState<Record<string, Edicao>>({});
   const [selId, setSelId] = useState<string | null>(null);
   const [progresso, setProgresso] = useState('');
@@ -90,11 +93,12 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
   }, [bandeiras, bandeiraAlvo, layouts, posicoes]);
 
   const plano = useMemo(() => {
-    const efetivos = new Map<Marca, Layout>();
-    const comMarca = (l: Layout, marca: Marca | null) => {
-      if (!marca) return l;
-      if (!efetivos.has(marca)) efetivos.set(marca, aplicarMarca(l, marca));
-      return efetivos.get(marca)!;
+    // um objeto só por combinação de layout, bandeira e guias: as prévias iguais dividem o mesmo
+    const efetivos = new Map<string, Layout>();
+    const montar = (l: Layout, marca: Marca | null, n: string, zonas: Zona[] | null | undefined) => {
+      const chave = JSON.stringify([l.id, marca, zonas === undefined ? null : [n, zonas]]);
+      if (!efetivos.has(chave)) efetivos.set(chave, aplicarGuias(aplicarMarca(l, marca), zonas === undefined ? null : { [n]: zonas }));
+      return efetivos.get(chave)!;
     };
     return candidatas.map((arte) => {
       const atual = layouts.find((l) => l.id === arte.layout_id);
@@ -115,9 +119,12 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
       }
       if (!base) return { arte, base: null };
       const zerar = base.id !== atual?.id && !(atual && mesmaMontagem(atual, base));
-      return { arte, base, marca, zerar, layout: comMarca(base, marca) };
+      const n = String(arte.itens.length);
+      // na mesma montagem a arte leva as guias dela; num layout diferente, usa as do layout novo
+      const zonas = guiasNovas[`${base.id}|${n}`] ?? (zerar ? undefined : arte.guias ? arte.guias.zonas : base.id !== atual?.id ? atual?.config.zonas?.[n] ?? null : undefined);
+      return { arte, base, marca, zerar, layout: montar(base, marca, n, zonas) };
     });
-  }, [candidatas, layouts, troca, layoutAlvo, bandeiraAlvo, usarEquivalente, marcas]);
+  }, [candidatas, layouts, troca, layoutAlvo, bandeiraAlvo, usarEquivalente, marcas, guiasNovas]);
 
   // itens com identidade estável: arrastar numa arte não redesenha as outras
   const cacheItens = useRef(new Map<string, ItemArte[]>());
@@ -158,10 +165,14 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
   const marcaSel = viva ?? sel?.marca ?? null;
   const layoutBaseSel = sel ? layouts.find((l) => l.id === sel.layoutId)! : null;
   const layoutSel = useMemo(
-    () => (viva && layoutBaseSel ? aplicarMarca(layoutBaseSel, viva) : sel?.layout ?? null),
+    () => (viva && layoutBaseSel && sel ? { ...aplicarMarca(layoutBaseSel, viva), config: { ...aplicarMarca(layoutBaseSel, viva).config, zonas: sel.layout.config.zonas } } : sel?.layout ?? null),
     [viva, layoutBaseSel, sel?.layout],
   );
   const mexeNaLogo = troca === 'bandeira' && !!marcaSel && !!sel && marcaSel !== sel.arte.marca;
+
+  const chaveGuias = sel ? `${sel.layoutId}|${sel.itens.length}` : '';
+  const iguais = montadas.filter((m) => `${m.layoutId}|${m.itens.length}` === chaveGuias).length;
+  const lojaSemLogo = troca === 'bandeira' && !!bandeiraAlvo && !logos.some((g) => g.ativo && g.bandeira_id === bandeiraAlvo);
 
   function soltarMarca() {
     if (!marcaViva) return;
@@ -171,6 +182,7 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
 
   function escolherLayout(id: string) {
     setLayoutAlvo(id);
+    setGuiasNovas({});
     setEdicoes((e) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, { validade: v.validade }])));
   }
 
@@ -178,6 +190,7 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
     setBandeiraAlvo(id);
     setPosicoes({});
     setMarcaViva(null);
+    setGuiasNovas({});
     setEdicoes({});
   }
 
@@ -218,7 +231,7 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
 
   const titulo = operacao.tipo === 'alterar' ? operacao.titulo : `Duplicar "${operacao.pasta.nome}" ${TITULOS[troca]}`;
   const k = LARG_EDITOR / (layoutSel?.largura ?? 900);
-  const visiveis = layouts.filter((l) => l.ativo && (!filtroBandeira || l.bandeira_id === filtroBandeira));
+  const visiveis = layouts.filter((l) => l.ativo && (!filtroBandeira || (l.bandeira_id ?? '__sem') === filtroBandeira));
   const travado = !!progresso || temFeitas;
   const comLogoNova = montadas.some((m) => m.marca && m.marca !== m.arte.marca);
   const trocouPorEquivalente = troca === 'bandeira' && montadas.some((m) => m.layoutId !== m.arte.layout_id);
@@ -251,7 +264,7 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
             <div>
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <h3 className="mr-auto text-sm font-semibold">Layout novo</h3>
-                {[{ id: '', nome: 'Todas' }, ...bandeiras].map((b) => (
+                {[{ id: '', nome: 'Todas' }, ...bandeiras, { id: '__sem', nome: 'Sem bandeira' }].map((b) => (
                   <button key={b.id} onClick={() => setFiltroBandeira(b.id)} className={`btn btn-sm ${filtroBandeira === b.id ? 'btn-primario' : 'btn-secundario'}`}>{b.nome}</button>
                 ))}
               </div>
@@ -261,7 +274,7 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
                     className={`w-[92px] shrink-0 rounded-lg border-2 p-1 text-left text-xs ${layoutAlvo === l.id ? 'border-blue-500 bg-superficie-hover' : 'border-transparent hover:bg-superficie-hover'}`}>
                     <img src={l.fundo_url} className="w-full rounded" />
                     <span className="mt-1 block truncate font-medium">{l.nome}</span>
-                    <span className="block truncate text-texto-fraco">{bandeiras.find((b) => b.id === l.bandeira_id)?.nome}</span>
+                    <span className="block truncate text-texto-fraco">{bandeiras.find((b) => b.id === l.bandeira_id)?.nome ?? 'Sem bandeira'}</span>
                   </button>
                 ))}
               </div>
@@ -276,10 +289,11 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
               ))}
               {temEquivalente && (
                 <label className="flex items-center gap-2 text-xs text-texto-suave">
-                  <input type="checkbox" className="accent-blue-500" checked={usarEquivalente} onChange={(e) => { setUsarEquivalente(e.target.checked); setEdicoes({}); }} />
+                  <input type="checkbox" className="accent-blue-500" checked={usarEquivalente} onChange={(e) => { setUsarEquivalente(e.target.checked); setGuiasNovas({}); setEdicoes({}); }} />
                   Quando a outra bandeira já tiver o mesmo layout, usar o dela
                 </label>
               )}
+              {lojaSemLogo && <p className="w-full text-xs text-chip-atencao-texto">Esta loja ainda não tem logo ativa. Cadastre na aba Logos, senão as artes saem sem logo.</p>}
               {comLogoNova && <p className="w-full text-xs text-texto-suave">Na prévia grande, arraste a caixa da logo para mudar o lugar e puxe o canto para mudar o tamanho. A posição vale para todas as artes do mesmo layout.</p>}
               {trocouPorEquivalente && !comLogoNova && <p className="w-full text-xs text-texto-suave">As artes passaram para o layout de mesmo nome da outra bandeira.</p>}
             </div>
@@ -361,11 +375,20 @@ export default function OperacaoMassa({ operacao, catalogo, aoFechar, aoConcluir
                   <h3 className="mr-auto text-sm font-semibold">Ajustar esta arte</h3>
                   <button className="btn btn-sm btn-fantasma" onClick={() => {
                     setEdicoes((e) => { const n = { ...e }; delete n[sel.arte.id]; return n; });
+                    setGuiasNovas((g) => { const n = { ...g }; delete n[chaveGuias]; return n; });
                     if (mexeNaLogo) setPosicoes((p) => { const n = { ...p }; delete n[sel.layoutId]; return n; });
                   }}><RotateCcw size={13} /> Desfazer ajustes</button>
                 </div>
+                {iguais > 1 && (
+                  <div className="mb-3 flex items-center gap-2 text-xs text-texto-suave" style={{ width: LARG_EDITOR }}>
+                    Mover em
+                    <button className={`btn btn-sm ${moverTodas ? 'btn-secundario' : 'btn-primario'}`} onClick={() => setMoverTodas(false)}>Só esta arte</button>
+                    <button className={`btn btn-sm ${moverTodas ? 'btn-primario' : 'btn-secundario'}`} title={`Artes neste layout com ${sel.itens.length} produto(s)`} onClick={() => setMoverTodas(true)}>Todas as {iguais} iguais</button>
+                  </div>
+                )}
                 <div className="relative" style={{ width: LARG_EDITOR }}>
-                  <PreviewArte key={sel.arte.id} layout={layoutSel} itens={sel.itens} validade={sel.validade} logos={logos} largura={LARG_EDITOR}
+                  <PreviewArte key={sel.arte.id} layout={layoutSel} itens={sel.itens} validade={sel.validade} logos={logos} largura={LARG_EDITOR} mostrarGuias={moverTodas && iguais > 1}
+                    aoMudarZonas={moverTodas && iguais > 1 ? (z) => setGuiasNovas((g) => ({ ...g, [chaveGuias]: z })) : undefined}
                     aoAjustar={(idx, ajuste) => editar(sel.arte.id, { itens: sel.itens.map((x, i) => (i === idx ? { ...x, ajuste } : x)) })} />
                   {mexeNaLogo && marcaSel && (
                     <>

@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, FolderPlus, LayoutTemplate, Library, Loader2, Lock, PencilLine, RotateCcw, Scissors, Trash2, Unlock, Upload, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, FolderPlus, LayoutTemplate, Library, Loader2, Lock, PencilLine, RotateCcw, Scissors, Trash2, Undo2, Unlock, Upload, X } from 'lucide-react';
 import BotoesAlinhar from '../components/BotoesAlinhar.tsx';
 import FotoItem, { calcularSemFundo } from '../components/FotoItem.tsx';
 import PreviewArte from '../components/PreviewArte.tsx';
 import BibliotecaModal from '../components/BibliotecaModal.tsx';
-import { agrupar, textoValidade } from '../lib/formato.ts';
+import { capacidades, dividir, mudarCapacidade, textoValidade } from '../lib/formato.ts';
 import { baixarZip } from '../lib/arte.ts';
 import { apagarRascunho, lerRascunho, salvarRascunho } from '../lib/rascunho.ts';
 import { criarPasta, salvarArtes, salvarProduto, usePastas, type ArteSalva, type useCatalogo } from '../lib/dados.ts';
-import { aplicarMarca } from '../lib/marca.ts';
-import { ajusteZero, normalizarAjuste, zerarPosicoes, type Alinhamento, type ItemArte, type Marca, type Produto, type Zona } from '../lib/types.ts';
-import { alinhamentoPadrao, zonasPadrao } from '../lib/render.ts';
+import { aplicarGuias, aplicarMarca } from '../lib/marca.ts';
+import { ajusteZero, normalizarAjuste, zerarPosicoes, type Alinhamento, type ItemArte, type GuiasArte, type LayoutConfig, type Marca, type Produto, type Zona } from '../lib/types.ts';
+import { alinhamentoPadrao } from '../lib/render.ts';
 import { supabase } from '../lib/supabase.ts';
 
 /** Vem da Galeria ao duplicar uma arte. */
-export type Duplicacao = { layoutId: string; itens: ItemArte[]; validade: string; porArte: number; editarId?: string | null; pastaId?: string | null; marca?: Marca | null };
+export type Duplicacao = { layoutId: string; itens: ItemArte[]; validade: string; porArte: number; editarId?: string | null; pastaId?: string | null; marca?: Marca | null; guias?: GuiasArte | null };
 
 type Props = {
   catalogo: ReturnType<typeof useCatalogo>;
@@ -22,6 +22,9 @@ type Props = {
   aoUsarDuplicacao: () => void;
   ativo: boolean;
 };
+
+/** Valor do filtro para layouts sem bandeira. */
+const SEM_BANDEIRA = '__sem';
 
 function hoje() {
   const d = new Date();
@@ -57,7 +60,9 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const { bandeiras, layouts, logos } = catalogo;
   const [bandeira, setBandeira] = useState<string>('');
   const [layoutId, setLayoutId] = useState('');
+  /** Padrão para as artes novas; caps guarda as quantidades escolhidas arte por arte. */
   const [porArte, setPorArte] = useState(4);
+  const [caps, setCaps] = useState<number[]>([]);
   const [itens, setItens] = useState<ItemArte[]>([]);
   const [tirandoFundo, setTirandoFundo] = useState<string[]>([]);
   const [editarId, setEditarId] = useState<string | null>(null);
@@ -75,14 +80,16 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const [rascunhoLido, setRascunhoLido] = useState(false);
   const [mostrarGuias, setMostrarGuias] = useState(true);
   const [arrastandoArquivo, setArrastandoArquivo] = useState(false);
-  const [zonasEdit, setZonasEdit] = useState<Zona[] | null>(null);
-  const [salvandoGuias, setSalvandoGuias] = useState(false);
+  const [travadas, setTravadas] = useState(false);
+  const [estadoGuias, setEstadoGuias] = useState<'' | 'salvando' | 'salvo'>('');
   const inputArquivos = useRef<HTMLInputElement>(null);
   const largEditor = useLarguraEditor();
 
   const layoutBase = layouts.find((l) => l.id === layoutId) ?? null;
-  const layout = useMemo(() => layoutBase && aplicarMarca(layoutBase, marca), [layoutBase, marca]);
-  const visiveis = layouts.filter((l) => l.ativo && (!bandeira || l.bandeira_id === bandeira));
+  /** Guias próprias da arte aberta da galeria (null = usa e muda as do layout). */
+  const [zonasArte, setZonasArte] = useState<Record<string, Zona[] | null> | null>(null);
+  const layout = useMemo(() => layoutBase && aplicarGuias(aplicarMarca(layoutBase, marca), zonasArte), [layoutBase, marca, zonasArte]);
+  const visiveis = layouts.filter((l) => l.ativo && (!bandeira || (l.bandeira_id ?? SEM_BANDEIRA) === bandeira));
 
   const mudar = useCallback((chave: string, parcial: Partial<ItemArte>) => {
     setItens((lista) => lista.map((i) => (i.chave === chave ? { ...i, ...parcial } : i)));
@@ -97,6 +104,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
         setMarca(r.marca ?? null);
         setLayoutId(r.layoutId);
         setPorArte(r.porArte);
+        setCaps(r.caps ?? []);
+        setZonasArte(r.zonasArte ?? null);
         setData(r.data);
         setValidade(r.validade);
         setItens(r.itens);
@@ -106,14 +115,16 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   }, []);
   useEffect(() => {
     if (!rascunhoLido) return;
-    const t = setTimeout(() => void salvarRascunho({ editarId, pastaId, marca, layoutId, porArte, data, validade, itens }), 800);
+    const t = setTimeout(() => void salvarRascunho({ editarId, pastaId, marca, layoutId, porArte, caps, zonasArte, data, validade, itens }), 800);
     return () => clearTimeout(t);
-  }, [rascunhoLido, editarId, pastaId, marca, layoutId, porArte, data, validade, itens]);
+  }, [rascunhoLido, editarId, pastaId, marca, layoutId, porArte, caps, zonasArte, data, validade, itens]);
 
   useEffect(() => {
     if (!duplicacao) return;
     setLayoutId(duplicacao.layoutId);
     setPorArte(duplicacao.porArte);
+    setCaps([]);
+    setZonasArte(duplicacao.guias ? { [String(duplicacao.itens.length)]: duplicacao.guias.zonas } : {});
     setItens(duplicacao.itens.map((i) => ({ ...i, chave: crypto.randomUUID() })));
     setValidade(duplicacao.validade);
     setEditarId(duplicacao.editarId ?? null);
@@ -131,18 +142,42 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
 
   /** Mudar a quantidade por arte remonta as posições: os ajustes manuais voltam ao lugar sugerido. */
   function mudarQuantidade(n: number) {
-    if (n === porArte) return;
+    if (n === porArte && !caps.length) return;
     setPorArte(n);
+    setCaps([]);
     setArteAtual(0);
     setItens((l) => l.map((i) => ({ ...i, ajuste: zerarPosicoes(i.ajuste) })));
+  }
+
+  /** Muda a quantidade só da arte aberta. As artes que não mudaram ficam como estão. */
+  function mudarQuantidadeDaArte(n: number) {
+    const antes = capacidades(caps, itens.length, porArte);
+    const depois = mudarCapacidade(antes, itens.length, atual, n);
+    // produto que mudou de lugar ou de vizinhança volta à posição sugerida
+    const lugar = (c: number[]) => dividir(itens, c).flatMap((g) => g.map((_, i) => `${g.length}-${i}`));
+    const a = lugar(antes);
+    const b = lugar(capacidades(depois, itens.length, porArte));
+    setCaps(depois);
+    setItens((l) => l.map((it, i) => (a[i] === b[i] ? it : { ...it, ajuste: zerarPosicoes(it.ajuste) })));
+  }
+
+  /** Tira o produto sem puxar os das outras artes para o lugar dele. */
+  function tirarProduto(i: number) {
+    const c = capacidades(caps, itens.length, porArte);
+    let fim = 0;
+    const arte = c.findIndex((x) => (fim += x) > i);
+    if (arte < c.length - 1) setCaps(c.map((x, k) => (k === arte ? x - 1 : x)).filter((x) => x > 0));
+    setItens((l) => l.filter((_, k) => k !== i));
   }
 
   function trocarLayout(id: string) {
     setLayoutId(id);
     setMarca(null);
+    setZonasArte((z) => (z ? {} : null)); // arte aberta da galeria continua sem mexer nas guias do layout
     const l = layouts.find((x) => x.id === id);
     if (l) {
-      mudarQuantidade(Math.min(l.config.produtosPadrao ?? l.max_produtos, l.max_produtos));
+      // quantidades escolhidas arte por arte continuam, se couberem no layout novo
+      if (!caps.length || caps.some((c) => c > l.max_produtos)) mudarQuantidade(Math.min(l.config.produtosPadrao ?? l.max_produtos, l.max_produtos));
       setValidade(textoValidade(l.config.validadeModelo ?? '', data));
     }
   }
@@ -263,11 +298,13 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     setTirandoFundo([]);
     setEditarId(null);
     setMarca(null);
+    setCaps([]);
+    setZonasArte(null);
     setArteAtual(0);
     await apagarRascunho();
   }
 
-  const grupos = useMemo(() => agrupar(itens, porArte), [itens, porArte]);
+  const grupos = useMemo(() => dividir(itens, capacidades(caps, itens.length, porArte)), [itens, caps, porArte]);
   const atual = Math.min(arteAtual, Math.max(0, grupos.length - 1));
   const pendencias = itens.filter((i) => !i.nome.trim() || !i.precoPor.trim()).length;
 
@@ -282,7 +319,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
         prontos.push(await salvarProduto(itens[i]));
       }
       setItens(prontos);
-      const artes = await salvarArtes(layout, agrupar(prontos, porArte), validade, logos, setSalvando, { pastaId, editarId, marca });
+      const artes = await salvarArtes(layout, dividir(prontos, capacidades(caps, prontos.length, porArte)), validade, logos, setSalvando, { pastaId, editarId, marca });
       setSalvas(artes);
       setEditarId(null);
       setSalvando('Montando o zip…');
@@ -296,43 +333,57 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
 
   const ocupado = tirandoFundo.length > 0;
   const nAtual = grupos[atual]?.length ?? porArte;
+  const capAtual = capacidades(caps, itens.length, porArte)[atual] ?? 0;
   const guiasSalvas = !!layout?.config.zonas?.[String(nAtual)];
 
-  // trocar de layout, de quantidade ou de arte cancela a edição das guias
-  useEffect(() => {
-    setZonasEdit(null);
-  }, [layoutId, porArte, atual]);
+  // gravação das guias no layout: espera um instante para juntar vários movimentos numa gravação só
+  const gravacao = useRef<{ t: ReturnType<typeof setTimeout>; id: string } | null>(null);
+  const [desfazer, setDesfazer] = useState<{ layoutId: string; proprias: boolean; n: string; zonas: Zona[] | null }[]>([]);
 
-  function destravarGuias() {
-    if (!layout) return;
-    setMostrarGuias(true);
-    setZonasEdit(layout.config.zonas?.[String(nAtual)] ?? zonasPadrao(layout.config, nAtual));
+  function gravarConfig(id: string, config: LayoutConfig) {
+    catalogo.trocarConfig(id, config);
+    setEstadoGuias('salvando');
+    if (gravacao.current?.id === id) clearTimeout(gravacao.current.t);
+    const t = setTimeout(async () => {
+      const { error } = await supabase.from('layouts').update({ config, updated_at: new Date().toISOString() }).eq('id', id);
+      setEstadoGuias(error ? '' : 'salvo');
+      if (error) setErro('Não consegui salvar as guias: ' + error.message);
+    }, 400);
+    gravacao.current = { t, id };
   }
 
-  /** Grava as guias no layout (valem para todas as artes dele com essa quantidade de produtos). */
-  async function gravarGuias(zonas: Zona[] | null) {
+  /** Aplica guias para artes com n produtos: na arte aberta da galeria ou no layout. zonas null = automático. */
+  function aplicarZonas(n: string, zonas: Zona[] | null) {
     if (!layoutBase) return;
-    setSalvandoGuias(true);
+    if (zonasArte) return setZonasArte({ ...zonasArte, [n]: zonas });
     const todas = { ...(layoutBase.config.zonas ?? {}) };
-    if (zonas) todas[String(nAtual)] = zonas;
-    else delete todas[String(nAtual)];
-    const { error } = await supabase
-      .from('layouts')
-      .update({ config: { ...layoutBase.config, zonas: todas }, updated_at: new Date().toISOString() })
-      .eq('id', layoutBase.id);
-    setSalvandoGuias(false);
-    if (error) return setErro('Não consegui salvar as guias: ' + error.message);
-    // as peças voltam para dentro das guias
-    setItens((l) => l.map((i) => ({ ...i, ajuste: zerarPosicoes(i.ajuste) })));
-    setZonasEdit(null);
-    await catalogo.recarregar();
+    if (zonas) todas[n] = zonas;
+    else delete todas[n];
+    gravarConfig(layoutBase.id, { ...layoutBase.config, zonas: todas });
   }
+
+  function mudarGuias(zonas: Zona[] | null) {
+    if (!layoutBase || !layout) return;
+    const n = String(nAtual);
+    setDesfazer((d) => [...d.slice(-29), { layoutId: layoutBase.id, proprias: !!zonasArte, n, zonas: layout.config.zonas?.[n] ?? null }]);
+    aplicarZonas(n, zonas);
+  }
+
+  const podeDesfazer = desfazer.length > 0 && desfazer[desfazer.length - 1].layoutId === layoutId && desfazer[desfazer.length - 1].proprias === !!zonasArte;
+  function desfazerGuia() {
+    const u = desfazer[desfazer.length - 1];
+    setDesfazer((d) => d.slice(0, -1));
+    aplicarZonas(u.n, u.zonas);
+  }
+  // abrir outra arte da galeria começa um histórico novo
+  useEffect(() => {
+    setDesfazer([]);
+  }, [editarId, layoutId]);
 
   /** Botões de alinhamento ao lado do campo de texto. */
-  function alinhar(it: ItemArte, i: number, parte: 'nome' | 'descricao' | 'obs') {
-    const n = grupos[Math.floor(i / porArte)]?.length ?? porArte;
+  function alinhar(it: ItemArte, n: number, pos: number, parte: 'nome' | 'descricao' | 'obs') {
     const aj = normalizarAjuste(it.ajuste);
-    const valor: Alinhamento = aj[parte].al ?? alinhamentoPadrao(parte, n, !!layout?.config.zonas?.[String(n)]);
+    const valor: Alinhamento = aj[parte].al ?? alinhamentoPadrao(parte, n, layout?.config.zonas?.[String(n)]?.[pos]);
     return <BotoesAlinhar valor={valor} aoMudar={(al) => mudar(it.chave, { ajuste: { ...aj, [parte]: { ...aj[parte], al } } })} />;
   }
 
@@ -356,7 +407,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
         <section className="cartao p-4">
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <h2 className="mr-auto text-sm font-semibold">Layout</h2>
-            {[{ id: '', nome: 'Todas' }, ...bandeiras].map((b) => (
+            {[{ id: '', nome: 'Todas' }, ...bandeiras, { id: SEM_BANDEIRA, nome: 'Sem bandeira' }].map((b) => (
               <button key={b.id} onClick={() => setBandeira(b.id)}
                 className={`btn btn-sm ${bandeira === b.id ? 'btn-primario' : 'btn-secundario'}`}>{b.nome}</button>
             ))}
@@ -367,18 +418,18 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                 className={`w-[92px] shrink-0 rounded-lg border-2 p-1 text-left text-xs transition-colors ${layoutId === l.id ? 'border-blue-500 bg-superficie-hover' : 'border-transparent hover:bg-superficie-hover'}`}>
                 <img src={l.fundo_url} className="w-full rounded" />
                 <span className="mt-1 block truncate font-medium">{l.nome}</span>
-                <span className="block truncate text-texto-fraco">{bandeiras.find((b) => b.id === l.bandeira_id)?.nome}</span>
+                <span className="block truncate text-texto-fraco">{bandeiras.find((b) => b.id === l.bandeira_id)?.nome ?? 'Sem bandeira'}</span>
               </button>
             ))}
-            {!visiveis.length && <p className="text-sm text-texto-suave">Nenhum layout cadastrado. Cadastre na aba Layouts.</p>}
+            {!visiveis.length && <p className="text-sm text-texto-suave">Nenhum layout aqui. Cadastre na aba Layouts.</p>}
           </div>
           {layout && (
             <div className="mt-3 flex flex-wrap items-end gap-4 border-t border-borda pt-3">
               <div className="text-sm">
-                <span className="rotulo">Produtos por arte</span>
+                <span className="rotulo">Produtos por arte (em todas)</span>
                 <div className="flex gap-1">
                   {Array.from({ length: layout.max_produtos }, (_, i) => i + 1).map((n) => (
-                    <button key={n} onClick={() => mudarQuantidade(n)} className={`btn btn-sm w-8 ${porArte === n ? 'btn-primario' : 'btn-secundario'}`}>{n}</button>
+                    <button key={n} onClick={() => mudarQuantidade(n)} className={`btn btn-sm w-8 ${porArte === n && !caps.length ? 'btn-primario' : 'btn-secundario'}`}>{n}</button>
                   ))}
                 </div>
               </div>
@@ -429,7 +480,15 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
           )}
 
           <div className="space-y-3">
-            {itens.map((it, i) => {
+            {grupos.map((g, gi) => (
+              <div key={gi} className="space-y-3">
+                {grupos.length > 1 && (
+                  <button onClick={() => setArteAtual(gi)} className={`flex w-full items-center gap-2 text-left text-xs font-semibold ${gi === atual ? 'text-blue-500' : 'text-texto-suave hover:text-texto'}`}>
+                    Arte {gi + 1} <span className="font-normal">· {g.length} produto(s)</span>
+                  </button>
+                )}
+                {g.map((it, pos) => {
+                  const i = itens.indexOf(it);
               return (
                 <div key={it.chave} className="flex flex-col gap-3 rounded-lg border border-borda p-3 sm:flex-row">
                   <FotoItem item={it} ocupado={tirandoFundo.includes(it.chave)} aoMudar={(p) => mudar(it.chave, p)} />
@@ -437,14 +496,14 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                     <div className="col-span-2">
                       <div className="mb-1 flex items-end justify-between gap-2">
                         <span className="text-xs text-texto-suave">Nome</span>
-                        {alinhar(it, i, 'nome')}
+                        {alinhar(it, g.length, pos, 'nome')}
                       </div>
                       <input aria-label="Nome" className="campo" value={it.nome} onChange={(e) => mudar(it.chave, { nome: e.target.value })} />
                     </div>
                     <div className="col-span-2">
                       <div className="mb-1 flex items-end justify-between gap-2">
                         <span className="text-xs text-texto-suave">Descrição (ex.: 90g, C/16 Unidades)</span>
-                        {alinhar(it, i, 'descricao')}
+                        {alinhar(it, g.length, pos, 'descricao')}
                       </div>
                       <input aria-label="Descrição (ex.: 90g, C/16 Unidades)" className="campo" value={it.descricao} onChange={(e) => mudar(it.chave, { descricao: e.target.value })} />
                     </div>
@@ -459,7 +518,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                     <div className="col-span-2">
                       <div className="mb-1 flex items-end justify-between gap-2">
                         <span className="text-xs text-texto-suave">Observação (opcional)</span>
-                        {alinhar(it, i, 'obs')}
+                        {alinhar(it, g.length, pos, 'obs')}
                       </div>
                       <input aria-label="Observação (opcional)" className="campo" placeholder="Limite de 2 por cliente" value={it.observacao} onChange={(e) => mudar(it.chave, { observacao: e.target.value })} />
                     </div>
@@ -467,11 +526,13 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                   <div className="flex gap-1 sm:flex-col">
                     <button title="Subir" onClick={() => mover(i, -1)} className="btn btn-sm btn-fantasma p-1.5"><ArrowUp size={16} /></button>
                     <button title="Descer" onClick={() => mover(i, 1)} className="btn btn-sm btn-fantasma p-1.5"><ArrowDown size={16} /></button>
-                    <button title="Tirar da leva" onClick={() => setItens((l) => l.filter((x) => x.chave !== it.chave))} className="btn btn-sm btn-fantasma p-1.5 text-chip-critico-texto"><Trash2 size={16} /></button>
+                    <button title="Tirar da leva" onClick={() => tirarProduto(i)} className="btn btn-sm btn-fantasma p-1.5 text-chip-critico-texto"><Trash2 size={16} /></button>
                   </div>
                 </div>
               );
             })}
+              </div>
+            ))}
           </div>
         </section>
       </div>
@@ -484,12 +545,13 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
               Arte {grupos.length ? `${atual + 1} de ${grupos.length}` : ''}
             </h2>
             <label className={`chip cursor-pointer ${mostrarGuias ? 'chip-info' : ''} border-borda`} title="Mostra onde fica o produto, o nome, a descrição e o preço">
-              <input type="checkbox" className="accent-blue-500" checked={mostrarGuias || !!zonasEdit} disabled={!!zonasEdit} onChange={(e) => setMostrarGuias(e.target.checked)} />
+              <input type="checkbox" className="accent-blue-500" checked={mostrarGuias} onChange={(e) => setMostrarGuias(e.target.checked)} />
               <LayoutTemplate size={12} /> Guias
             </label>
-            {layout && grupos.length > 0 && !zonasEdit && (
-              <button className="btn btn-sm btn-secundario" onClick={destravarGuias} title={`Ajustar as guias deste layout com ${nAtual} produto(s) por arte`}>
-                <Unlock size={13} /> Destravar
+            {layout && grupos.length > 0 && (
+              <button className="btn btn-sm btn-secundario" onClick={() => setTravadas(!travadas)} aria-pressed={travadas}
+                title={travadas ? 'Destravar: mover passa a valer para todas as artes deste tipo' : 'Travar: mover passa a mexer só nesta arte'}>
+                {travadas ? <Lock size={13} /> : <Unlock size={13} />} {travadas ? 'Travadas' : 'Destravadas'}
               </button>
             )}
             <button disabled={!layout || !itens.length || !!salvando || ocupado || pendencias > 0} onClick={salvar} className="btn btn-sucesso">
@@ -497,23 +559,32 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
               {salvando || (editarId ? 'Salvar alterações' : 'Salvar e baixar tudo')}
             </button>
           </div>
-          {zonasEdit && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-chip-atencao-borda bg-chip-atencao-fundo px-3 py-2 text-xs text-chip-atencao-texto">
-              <span className="mr-auto">Guias de "{layout?.nome}" com {nAtual} produto(s) por arte.</span>
-              <button className="btn btn-sm btn-fantasma" onClick={() => setZonasEdit(null)}>Cancelar</button>
-              {guiasSalvas && (
-                <button className="btn btn-sm btn-fantasma" disabled={salvandoGuias} title="Apaga as guias salvas e volta à montagem automática"
-                  onClick={() => confirm('Voltar às guias automáticas deste layout?') && void gravarGuias(null)}>
-                  <RotateCcw size={13} /> Automático
-                </button>
-              )}
-              <button className="btn btn-sm btn-primario" disabled={salvandoGuias} onClick={() => void gravarGuias(zonasEdit)}>
-                {salvandoGuias ? <Loader2 size={13} className="animate-spin" /> : <Lock size={13} />} Travar guias
-              </button>
+          {layout && grupos.length > 0 && (
+            <div className="mb-3 space-y-2" style={{ maxWidth: largEditor + 110 }}>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-texto-suave">
+                Produtos nesta arte
+                <span className="flex gap-1">
+                  {Array.from({ length: layout.max_produtos }, (_, k) => k + 1).map((n) => (
+                    <button key={n} aria-label={`${n} produto(s) nesta arte`} onClick={() => mudarQuantidadeDaArte(n)} className={`btn btn-sm w-7 px-0 ${nAtual === n ? 'btn-primario' : 'btn-secundario'}`}>{n}</button>
+                  ))}
+                </span>
+                {capAtual > nAtual && <span className="text-texto-fraco">Ainda cabe(m) {capAtual - nAtual}.</span>}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-texto-fraco">
+                <span className="min-w-[200px] flex-1">
+                  {travadas
+                    ? 'Guias travadas: o que você mover vale só para esta arte.'
+                    : zonasArte
+                      ? 'Guias destravadas: mudam só esta arte da galeria, não o layout.'
+                      : `Guias destravadas: o que você mover fica salvo no layout, para as artes com ${nAtual} produto(s).`}
+                  {!travadas && !zonasArte && estadoGuias && <b className="ml-1 text-texto-suave">{estadoGuias === 'salvando' ? 'Salvando…' : 'Salvo.'}</b>}
+                </span>
+                {podeDesfazer && <button className="btn btn-sm btn-fantasma" onClick={desfazerGuia}><Undo2 size={13} /> Desfazer</button>}
+                {guiasSalvas && !travadas && (
+                  <button className="btn btn-sm btn-fantasma" title="Volta à montagem automática (dá para desfazer)" onClick={() => mudarGuias(null)}><RotateCcw size={13} /> Automático</button>
+                )}
+              </div>
             </div>
-          )}
-          {!zonasEdit && guiasSalvas && (
-            <p className="mb-2 flex items-center gap-1 text-xs text-texto-fraco"><Lock size={12} /> Usando as guias travadas deste layout.</p>
           )}
           <label className="mb-3 flex items-center gap-2 text-xs text-texto-suave">
             <FolderPlus size={14} /> Pasta na galeria
@@ -535,8 +606,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                 key={atual}
                 layout={layout} itens={grupos[atual]} validade={validade} logos={logos} largura={largEditor}
                 mostrarGuias={mostrarGuias}
-                zonasEditando={zonasEdit}
-                aoMudarZonas={setZonasEdit}
+                aoMudarZonas={travadas ? undefined : mudarGuias}
                 aoAjustar={(idx, ajuste) => mudar(grupos[atual][idx].chave, { ajuste })}
               />
               {grupos.length > 1 && (
