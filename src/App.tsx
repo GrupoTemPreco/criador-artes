@@ -28,6 +28,7 @@ function Sistema() {
   const catalogo = useCatalogo();
   const [aba, setAba] = useState<Aba>('criar');
   const [duplicacao, setDuplicacao] = useState<Duplicacao | null>(null);
+  const [pastaAberta, setPastaAberta] = useState<string | null>(null);
   const usarDuplicacao = useCallback(() => setDuplicacao(null), []);
   const [tema, setTema] = useState(document.documentElement.dataset.tema ?? 'escuro');
   const info = ABAS.find((a) => a[0] === aba)!;
@@ -69,7 +70,7 @@ function Sistema() {
           <div hidden={aba !== 'criar'}>
             <CriarArtes catalogo={catalogo} duplicacao={duplicacao} aoUsarDuplicacao={usarDuplicacao} ativo={aba === 'criar'} />
           </div>
-          {aba === 'galeria' && <Galeria layouts={catalogo.layouts} aoDuplicar={(r) => { setDuplicacao(r); setAba('criar'); }} />}
+          {aba === 'galeria' && <Galeria catalogo={catalogo} pastaAberta={pastaAberta} aoAbrirPasta={setPastaAberta} aoDuplicar={(r) => { setDuplicacao(r); setAba('criar'); }} />}
           {aba === 'produtos' && <Produtos />}
           {aba === 'layouts' && <Layouts catalogo={catalogo} />}
           {aba === 'logos' && <Logos catalogo={catalogo} />}

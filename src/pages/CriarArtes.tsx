@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ClipboardPaste, Download, Eraser, FolderPlus, LayoutTemplate, Library, Loader2, Lock, PencilLine, RotateCcw, Scissors, Trash2, Unlock, Upload, X } from 'lucide-react';
+import BotoesAlinhar from '../components/BotoesAlinhar.tsx';
 import FotoItem, { calcularSemFundo } from '../components/FotoItem.tsx';
 import PreviewArte from '../components/PreviewArte.tsx';
 import BibliotecaModal from '../components/BibliotecaModal.tsx';
@@ -7,12 +8,13 @@ import { agrupar, textoValidade } from '../lib/formato.ts';
 import { baixarZip } from '../lib/arte.ts';
 import { apagarRascunho, lerRascunho, salvarRascunho } from '../lib/rascunho.ts';
 import { criarPasta, salvarArtes, salvarProduto, usePastas, type ArteSalva, type useCatalogo } from '../lib/dados.ts';
-import { ajusteZero, type ItemArte, type Produto, type Zona } from '../lib/types.ts';
-import { zonasPadrao } from '../lib/render.ts';
+import { aplicarMarca } from '../lib/marca.ts';
+import { ajusteZero, normalizarAjuste, zerarPosicoes, type Alinhamento, type ItemArte, type Marca, type Produto, type Zona } from '../lib/types.ts';
+import { alinhamentoPadrao, zonasPadrao } from '../lib/render.ts';
 import { supabase } from '../lib/supabase.ts';
 
 /** Vem da Galeria ao duplicar uma arte. */
-export type Duplicacao = { layoutId: string; itens: ItemArte[]; validade: string; porArte: number; editarId?: string | null; pastaId?: string | null };
+export type Duplicacao = { layoutId: string; itens: ItemArte[]; validade: string; porArte: number; editarId?: string | null; pastaId?: string | null; marca?: Marca | null };
 
 type Props = {
   catalogo: ReturnType<typeof useCatalogo>;
@@ -60,6 +62,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const [tirandoFundo, setTirandoFundo] = useState<string[]>([]);
   const [editarId, setEditarId] = useState<string | null>(null);
   const [pastaId, setPastaId] = useState<string | null>(null);
+  /** Bandeira trocada nesta arte (vem da galeria). */
+  const [marca, setMarca] = useState<Marca | null>(null);
   const { pastas, recarregar: recarregarPastas } = usePastas();
   const [data, setData] = useState(hoje());
   const [validade, setValidade] = useState('');
@@ -76,7 +80,8 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   const inputArquivos = useRef<HTMLInputElement>(null);
   const largEditor = useLarguraEditor();
 
-  const layout = layouts.find((l) => l.id === layoutId) ?? null;
+  const layoutBase = layouts.find((l) => l.id === layoutId) ?? null;
+  const layout = useMemo(() => layoutBase && aplicarMarca(layoutBase, marca), [layoutBase, marca]);
   const visiveis = layouts.filter((l) => l.ativo && (!bandeira || l.bandeira_id === bandeira));
 
   const mudar = useCallback((chave: string, parcial: Partial<ItemArte>) => {
@@ -89,6 +94,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
       if (r && r.itens.length) {
         setEditarId(r.editarId ?? null);
         setPastaId(r.pastaId ?? null);
+        setMarca(r.marca ?? null);
         setLayoutId(r.layoutId);
         setPorArte(r.porArte);
         setData(r.data);
@@ -100,9 +106,9 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
   }, []);
   useEffect(() => {
     if (!rascunhoLido) return;
-    const t = setTimeout(() => void salvarRascunho({ editarId, pastaId, layoutId, porArte, data, validade, itens }), 800);
+    const t = setTimeout(() => void salvarRascunho({ editarId, pastaId, marca, layoutId, porArte, data, validade, itens }), 800);
     return () => clearTimeout(t);
-  }, [rascunhoLido, editarId, pastaId, layoutId, porArte, data, validade, itens]);
+  }, [rascunhoLido, editarId, pastaId, marca, layoutId, porArte, data, validade, itens]);
 
   useEffect(() => {
     if (!duplicacao) return;
@@ -112,10 +118,12 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     setValidade(duplicacao.validade);
     setEditarId(duplicacao.editarId ?? null);
     setPastaId(duplicacao.pastaId ?? null);
+    setMarca(duplicacao.marca ?? null);
     setSalvas([]);
     setArteAtual(0);
+    void recarregarPastas(); // a pasta pode ter sido criada agora, na galeria
     aoUsarDuplicacao();
-  }, [duplicacao, aoUsarDuplicacao]);
+  }, [duplicacao, aoUsarDuplicacao, recarregarPastas]);
 
   useEffect(() => {
     if (layout) setPorArte((p) => Math.min(p, layout.max_produtos));
@@ -126,11 +134,12 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     if (n === porArte) return;
     setPorArte(n);
     setArteAtual(0);
-    setItens((l) => l.map((i) => ({ ...i, ajuste: ajusteZero() })));
+    setItens((l) => l.map((i) => ({ ...i, ajuste: zerarPosicoes(i.ajuste) })));
   }
 
   function trocarLayout(id: string) {
     setLayoutId(id);
+    setMarca(null);
     const l = layouts.find((x) => x.id === id);
     if (l) {
       mudarQuantidade(Math.min(l.config.produtosPadrao ?? l.max_produtos, l.max_produtos));
@@ -253,6 +262,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
     setSalvas([]);
     setTirandoFundo([]);
     setEditarId(null);
+    setMarca(null);
     setArteAtual(0);
     await apagarRascunho();
   }
@@ -272,7 +282,7 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
         prontos.push(await salvarProduto(itens[i]));
       }
       setItens(prontos);
-      const artes = await salvarArtes(layout, agrupar(prontos, porArte), validade, logos, setSalvando, { pastaId, editarId });
+      const artes = await salvarArtes(layout, agrupar(prontos, porArte), validade, logos, setSalvando, { pastaId, editarId, marca });
       setSalvas(artes);
       setEditarId(null);
       setSalvando('Montando o zip…');
@@ -301,21 +311,29 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
 
   /** Grava as guias no layout (valem para todas as artes dele com essa quantidade de produtos). */
   async function gravarGuias(zonas: Zona[] | null) {
-    if (!layout) return;
+    if (!layoutBase) return;
     setSalvandoGuias(true);
-    const todas = { ...(layout.config.zonas ?? {}) };
+    const todas = { ...(layoutBase.config.zonas ?? {}) };
     if (zonas) todas[String(nAtual)] = zonas;
     else delete todas[String(nAtual)];
     const { error } = await supabase
       .from('layouts')
-      .update({ config: { ...layout.config, zonas: todas }, updated_at: new Date().toISOString() })
-      .eq('id', layout.id);
+      .update({ config: { ...layoutBase.config, zonas: todas }, updated_at: new Date().toISOString() })
+      .eq('id', layoutBase.id);
     setSalvandoGuias(false);
     if (error) return setErro('Não consegui salvar as guias: ' + error.message);
     // as peças voltam para dentro das guias
-    setItens((l) => l.map((i) => ({ ...i, ajuste: ajusteZero() })));
+    setItens((l) => l.map((i) => ({ ...i, ajuste: zerarPosicoes(i.ajuste) })));
     setZonasEdit(null);
     await catalogo.recarregar();
+  }
+
+  /** Botões de alinhamento ao lado do campo de texto. */
+  function alinhar(it: ItemArte, i: number, parte: 'nome' | 'descricao' | 'obs') {
+    const n = grupos[Math.floor(i / porArte)]?.length ?? porArte;
+    const aj = normalizarAjuste(it.ajuste);
+    const valor: Alinhamento = aj[parte].al ?? alinhamentoPadrao(parte, n, !!layout?.config.zonas?.[String(n)]);
+    return <BotoesAlinhar valor={valor} aoMudar={(al) => mudar(it.chave, { ajuste: { ...aj, [parte]: { ...aj[parte], al } } })} />;
   }
 
   async function escolherPasta(valor: string) {
@@ -416,14 +434,20 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                 <div key={it.chave} className="flex flex-col gap-3 rounded-lg border border-borda p-3 sm:flex-row">
                   <FotoItem item={it} ocupado={tirandoFundo.includes(it.chave)} aoMudar={(p) => mudar(it.chave, p)} />
                   <div className="grid flex-1 grid-cols-2 content-start gap-2">
-                    <label className="col-span-2">
-                      <span className="rotulo">Nome</span>
-                      <input className="campo" value={it.nome} onChange={(e) => mudar(it.chave, { nome: e.target.value })} />
-                    </label>
-                    <label className="col-span-2">
-                      <span className="rotulo">Descrição (ex.: 90g, C/16 Unidades)</span>
-                      <input className="campo" value={it.descricao} onChange={(e) => mudar(it.chave, { descricao: e.target.value })} />
-                    </label>
+                    <div className="col-span-2">
+                      <div className="mb-1 flex items-end justify-between gap-2">
+                        <span className="text-xs text-texto-suave">Nome</span>
+                        {alinhar(it, i, 'nome')}
+                      </div>
+                      <input aria-label="Nome" className="campo" value={it.nome} onChange={(e) => mudar(it.chave, { nome: e.target.value })} />
+                    </div>
+                    <div className="col-span-2">
+                      <div className="mb-1 flex items-end justify-between gap-2">
+                        <span className="text-xs text-texto-suave">Descrição (ex.: 90g, C/16 Unidades)</span>
+                        {alinhar(it, i, 'descricao')}
+                      </div>
+                      <input aria-label="Descrição (ex.: 90g, C/16 Unidades)" className="campo" value={it.descricao} onChange={(e) => mudar(it.chave, { descricao: e.target.value })} />
+                    </div>
                     <label>
                       <span className="rotulo">Preço "de" (opcional)</span>
                       <input inputMode="decimal" className="campo" placeholder="8,99" value={it.precoDe} onChange={(e) => mudar(it.chave, { precoDe: e.target.value })} />
@@ -432,10 +456,13 @@ export default function CriarArtes({ catalogo, duplicacao, aoUsarDuplicacao, ati
                       <span className="rotulo">Preço "por"</span>
                       <input inputMode="decimal" className={`campo ${!it.precoPor.trim() ? 'border-chip-atencao-borda' : ''}`} placeholder="5,99" value={it.precoPor} onChange={(e) => mudar(it.chave, { precoPor: e.target.value })} />
                     </label>
-                    <label className="col-span-2">
-                      <span className="rotulo">Observação (opcional)</span>
-                      <input className="campo" placeholder="Limite de 2 por cliente" value={it.observacao} onChange={(e) => mudar(it.chave, { observacao: e.target.value })} />
-                    </label>
+                    <div className="col-span-2">
+                      <div className="mb-1 flex items-end justify-between gap-2">
+                        <span className="text-xs text-texto-suave">Observação (opcional)</span>
+                        {alinhar(it, i, 'obs')}
+                      </div>
+                      <input aria-label="Observação (opcional)" className="campo" placeholder="Limite de 2 por cliente" value={it.observacao} onChange={(e) => mudar(it.chave, { observacao: e.target.value })} />
+                    </div>
                   </div>
                   <div className="flex gap-1 sm:flex-col">
                     <button title="Subir" onClick={() => mover(i, -1)} className="btn btn-sm btn-fantasma p-1.5"><ArrowUp size={16} /></button>

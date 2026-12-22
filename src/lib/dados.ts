@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { enviarArquivo, novoId, supabase } from './supabase.ts';
 import { exportarPNG, itensParaSalvar, nomeArquivo } from './arte.ts';
-import type { Bandeira, ItemArte, Layout, Logo, Pasta } from './types.ts';
+import type { Bandeira, Criativo, ItemArte, Layout, Logo, Marca, Pasta } from './types.ts';
 
 export function useCatalogo() {
   const [bandeiras, setBandeiras] = useState<Bandeira[]>([]);
@@ -84,7 +84,7 @@ export async function salvarArtes(
   validade: string,
   logos: Logo[],
   aoProgresso: (msg: string) => void,
-  opcoes: { pastaId: string | null; editarId?: string | null } = { pastaId: null },
+  opcoes: { pastaId: string | null; editarId?: string | null; marca?: Marca | null } = { pastaId: null },
 ): Promise<ArteSalva[]> {
   const lote = novoId();
   const saida: ArteSalva[] = [];
@@ -101,6 +101,7 @@ export async function salvarArtes(
       itens: itensParaSalvar(itens),
       validade,
       imagem_url: url,
+      marca: opcoes.marca ?? null,
     };
     const { error } = editando
       ? await supabase.from('criativos').update({ ...linha, updated_at: new Date().toISOString() }).eq('id', id)
@@ -110,4 +111,40 @@ export async function salvarArtes(
     saida.push({ nome: `${String(i + 1).padStart(2, '0')}-${base}.png`, blob, url });
   }
   return saida;
+}
+
+/** Todas as artes da galeria (o banco devolve no máximo 1000 por vez). */
+export async function buscarArtes(): Promise<Criativo[]> {
+  const POR_VEZ = 1000;
+  const saida: Criativo[] = [];
+  for (let de = 0; ; de += POR_VEZ) {
+    const { data, error } = await supabase
+      .from('criativos').select('*').order('created_at', { ascending: false }).order('id').range(de, de + POR_VEZ - 1);
+    if (error) throw new Error(error.message);
+    saida.push(...((data as Criativo[]) ?? []));
+    if (!data || data.length < POR_VEZ) return saida;
+  }
+}
+
+export type ArteMontada = { layout: Layout; layoutId: string; itens: ItemArte[]; validade: string; marca: Marca | null };
+
+/** Gera a imagem de novo e grava na própria arte (id) ou numa arte nova (novaNaPasta). */
+export async function gravarArteMontada(a: ArteMontada, logos: Logo[], lote: string, destino: { id: string } | { novaNaPasta: string | null }) {
+  const blob = await exportarPNG(a.layout, a.itens, a.validade, logos);
+  const id = 'id' in destino ? destino.id : novoId();
+  // caminho novo a cada gravação: o navegador guarda as imagens por 1 ano
+  const url = await enviarArquivo(`criativos/${lote}/${id}.png`, blob);
+  const linha = { layout_id: a.layoutId, itens: itensParaSalvar(a.itens), validade: a.validade, imagem_url: url, marca: a.marca };
+  const { error } = 'id' in destino
+    ? await supabase.from('criativos').update({ ...linha, updated_at: new Date().toISOString() }).eq('id', id)
+    : await supabase.from('criativos').insert({ id, lote, pasta_id: destino.novaNaPasta, ...linha });
+  if (error) throw new Error('Erro ao salvar arte: ' + error.message);
+}
+
+/** Cópia igual: aproveita a imagem já pronta. */
+export async function copiarArte(a: Criativo, lote: string, pastaId: string | null) {
+  const { error } = await supabase.from('criativos').insert({
+    id: novoId(), lote, pasta_id: pastaId, layout_id: a.layout_id, itens: a.itens, validade: a.validade, imagem_url: a.imagem_url, marca: a.marca ?? null,
+  });
+  if (error) throw new Error('Erro ao copiar arte: ' + error.message);
 }

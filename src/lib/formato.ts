@@ -37,6 +37,16 @@ export function textoValidade(modelo: string, data: string): string {
     .replaceAll('{data}', `${dd}/${mm}`);
 }
 
+function diaMes(data: string) {
+  const [, m, d] = data.split('-');
+  return `${d}/${m}`;
+}
+
+/** Texto de validade para um período (datas yyyy-mm-dd). */
+export function textoPeriodo(de: string, ate: string): string {
+  return `Ofertas válidas de **${diaMes(de)} a ${diaMes(ate)}** ou enquanto durarem os nossos estoques.`;
+}
+
 export type Trecho = { texto: string; negrito: boolean };
 
 /** Divide "a **b** c" em trechos normais e em negrito. */

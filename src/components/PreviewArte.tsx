@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { ALCA, desenharArte, type Caixas, type DadosRender, type Linhas } from '../lib/render.ts';
+import BotoesAlinhar from './BotoesAlinhar.tsx';
+import { ALCA, alinhamentoPadrao, desenharArte, type Caixas, type DadosRender, type Linhas } from '../lib/render.ts';
 import { celulas } from '../lib/formato.ts';
 import { montarDados } from '../lib/arte.ts';
 import { DESLOC_ZERO, normalizarAjuste, type Ajuste, type ItemArte, type Layout, type Logo, type Parte, type Rect, type Zona } from '../lib/types.ts';
@@ -74,8 +75,8 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
     caixas.current = desenharArte(ref.current, {
       ...base, itens, validade, selecionado: aoAjustar && !zonasEditando ? sel : null, mostrarGuias: !!aoAjustar && mostrarGuias, linhas,
       zonasEditando: zonasEditando ?? null,
-    });
-  }, [base, itens, validade, sel, aoAjustar, mostrarGuias, linhas, zonasEditando]);
+    }, aoAjustar ? 1 : Math.min(1, (largura * 2) / layout.largura));
+  }, [base, largura, layout.largura, itens, validade, sel, aoAjustar, mostrarGuias, linhas, zonasEditando]);
 
   useEffect(() => {
     if (sel && sel.item >= itens.length) setSel(null);
@@ -228,11 +229,20 @@ export default function PreviewArte({ layout, itens, validade, logos, largura = 
                 </span>
                 <button
                   className="btn btn-sm btn-fantasma"
-                  onClick={() => aoAjustar(sel.item, { ...ajSel, [sel.parte]: { ...DESLOC_ZERO } })}
+                  onClick={() => aoAjustar(sel.item, { ...ajSel, [sel.parte]: { ...DESLOC_ZERO, al: ajSel[sel.parte].al } })}
                 >
                   <RotateCcw size={13} /> Voltar ao lugar
                 </button>
               </div>
+              {(sel.parte === 'nome' || sel.parte === 'descricao' || sel.parte === 'obs') && (
+                <div className="mb-2 flex items-center gap-3 text-xs text-texto-suave">
+                  Alinhamento
+                  <BotoesAlinhar
+                    valor={ajSel[sel.parte].al ?? alinhamentoPadrao(sel.parte, itens.length, !!layout.config.zonas?.[String(itens.length)])}
+                    aoMudar={(al) => aoAjustar(sel.item, { ...ajSel, [sel.parte]: { ...ajSel[sel.parte], al } })}
+                  />
+                </div>
+              )}
               <label className="flex items-center gap-3 text-xs text-texto-suave">
                 Tamanho
                 <input

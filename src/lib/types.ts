@@ -37,6 +37,19 @@ export type LayoutConfig = {
   produtosPadrao?: number;
   /** Logo desenhada pelo código (opcional; os layouts atuais já têm a logo na arte). */
   logo?: (Rect & { logoId: string | 'auto' }) | null;
+  /** Bloco "Nos siga nas redes sociais" desenhado pelo código (só quando a bandeira da arte foi trocada). */
+  instagram?: BlocoInstagram | null;
+};
+
+/** cor = cor do fundo atrás do bloco (usada dentro dos ícones). */
+export type BlocoInstagram = Rect & { cor: string; texto: string };
+
+/** Troca de bandeira feita numa arte: vale só para ela, o layout não muda. */
+export type Marca = {
+  bandeira_id: string;
+  logoId: string | 'auto';
+  logo: Rect;
+  instagram: BlocoInstagram | null;
 };
 
 export type Layout = {
@@ -66,7 +79,9 @@ export type Produto = {
 /** Partes da arte que se movem soltas. */
 export type Parte = 'foto' | 'nome' | 'descricao' | 'preco' | 'obs';
 /** Deslocamento (px do layout) e escala de uma parte. */
-export type Desloc = { dx: number; dy: number; s: number };
+export type Alinhamento = 'left' | 'center' | 'right';
+/** al = alinhamento do texto escolhido na mão (sem ele, vale o do modelo). */
+export type Desloc = { dx: number; dy: number; s: number; al?: Alinhamento };
 /** Ajuste manual feito arrastando na prévia. */
 export type Ajuste = Record<Parte, Desloc>;
 
@@ -103,6 +118,7 @@ export type Criativo = {
   itens: ItemArte[];
   validade: string | null;
   imagem_url: string | null;
+  marca?: Marca | null;
   created_at: string;
 };
 
@@ -126,7 +142,15 @@ export function normalizarAjuste(a: unknown): Ajuste {
   }
   for (const p of PARTES) {
     const d = o[p] as Partial<Desloc> | undefined;
-    if (d) z[p] = { dx: d.dx ?? 0, dy: d.dy ?? 0, s: d.s ?? 1 };
+    if (d) z[p] = { dx: d.dx ?? 0, dy: d.dy ?? 0, s: d.s ?? 1, ...(d.al ? { al: d.al } : {}) };
   }
+  return z;
+}
+
+/** Volta as peças ao lugar sugerido, mantendo o alinhamento de texto escolhido. */
+export function zerarPosicoes(a: unknown): Ajuste {
+  const atual = normalizarAjuste(a);
+  const z = ajusteZero();
+  for (const p of PARTES) if (atual[p].al) z[p].al = atual[p].al;
   return z;
 }

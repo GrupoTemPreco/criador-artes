@@ -1,4 +1,4 @@
-import type { ItemArte } from './types.ts';
+import type { ItemArte, Marca } from './types.ts';
 
 /** Rascunho da tela Criar artes, guardado no navegador (IndexedDB aceita as fotos em Blob).
  * Dentro do Hub o iframe recarrega ao trocar de ferramenta; sem isso o trabalho se perderia. */
@@ -6,6 +6,7 @@ export type Rascunho = {
   /** Editando uma arte da galeria (salvar substitui essa arte). */
   editarId?: string | null;
   pastaId?: string | null;
+  marca?: Marca | null;
   layoutId: string;
   porArte: number;
   data: string;

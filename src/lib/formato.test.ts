@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lerPreco, formatarPreco, textoValidade, trechos, celulas, agrupar } from './formato.ts';
+import { lerPreco, formatarPreco, textoPeriodo, textoValidade, trechos, celulas, agrupar } from './formato.ts';
 
 test('lerPreco aceita vírgula, ponto, milhar e R$', () => {
   assert.equal(lerPreco('5,99'), 5.99);
@@ -37,4 +37,8 @@ test('celulas e agrupar', () => {
   assert.deepEqual(celulas(a, 1)[0], a);
   assert.deepEqual(celulas(a, 2)[1], { x: 400, y: 0, w: 400, h: 600 });
   assert.deepEqual(agrupar([1, 2, 3, 4, 5], 4), [[1, 2, 3, 4], [5]]);
+});
+
+test('textoPeriodo', () => {
+  assert.equal(textoPeriodo('2026-12-21', '2026-12-27'), 'Ofertas válidas de **21/12 a 27/12** ou enquanto durarem os nossos estoques.');
 });

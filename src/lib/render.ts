@@ -1,5 +1,5 @@
 import { celulas, formatarPreco, trechos } from './formato.ts';
-import { ajusteZero, normalizarAjuste, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect, type Zona } from './types.ts';
+import { normalizarAjuste, zerarPosicoes, type Alinhamento, type BlocoInstagram, type Desloc, type ItemArte, type Layout, type LayoutConfig, type Parte, type Rect, type Zona } from './types.ts';
 
 const cache = new Map<string, Promise<HTMLImageElement>>();
 
@@ -95,7 +95,7 @@ function medir(
   }
 }
 
-type EstiloBloco = { peso: number; familia: string; cor: string; alinhar: 'left' | 'center' | 'right'; entre?: number };
+type EstiloBloco = { peso: number; familia: string; cor: string; alinhar: Alinhamento; entre?: number };
 
 /** Desenha um bloco de texto já medido, com deslocamento e escala. (x = esquerda, centro ou direita conforme alinhar) */
 function bloco(ctx: CanvasRenderingContext2D, m: Medida, x: number, y: number, e: EstiloBloco, d: Desloc): Rect | undefined {
@@ -112,6 +112,59 @@ function bloco(ctx: CanvasRenderingContext2D, m: Medida, x: number, y: number, e
   const w = m.largura * d.s;
   const left = e.alinhar === 'left' ? px : e.alinhar === 'center' ? px - w / 2 : px - w;
   return { x: left, y: py, w, h: m.linhas.length * entre };
+}
+
+/** Bloco dentro de uma coluna (x, w): respeita o alinhamento escolhido ou, sem escolha, o padrão. */
+function blocoNaColuna(ctx: CanvasRenderingContext2D, m: Medida, col: { x: number; w: number }, y: number, e: EstiloBloco, d: Desloc) {
+  const al = d.al ?? e.alinhar;
+  const x = al === 'left' ? col.x : al === 'center' ? col.x + col.w / 2 : col.x + col.w;
+  return bloco(ctx, m, x, y, { ...e, alinhar: al }, d);
+}
+
+/** "Nos siga nas redes sociais" + ícones + @ da bandeira, centralizado na caixa. */
+function blocoInstagram(ctx: CanvasRenderingContext2D, b: BlocoInstagram) {
+  const u = b.h / 72;
+  const cx = b.x + b.w / 2;
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = fonte(400, 21 * u, 'Montserrat');
+  ctx.fillText('Nos siga nas redes sociais:', cx, b.y);
+  const r = 18.5 * u;
+  const cy = b.y + b.h - r;
+  ctx.font = fonte(600, 27 * u, 'Montserrat');
+  const wTexto = ctx.measureText(b.texto).width;
+  const x0 = cx - (r * 4 + 9 * u + 14 * u + wTexto) / 2;
+  const c1 = x0 + r;
+  const c2 = c1 + r * 2 + 9 * u;
+  for (const c of [c1, c2]) {
+    ctx.beginPath();
+    ctx.arc(c, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(b.texto, c2 + r + 14 * u, cy);
+  // "f"
+  ctx.fillStyle = b.cor;
+  ctx.textAlign = 'center';
+  ctx.font = fonte(800, 27 * u, 'Montserrat');
+  ctx.fillText('f', c1, cy + 1.5 * u);
+  // câmera
+  ctx.strokeStyle = b.cor;
+  ctx.lineWidth = 2.6 * u;
+  const l = 9 * u;
+  ctx.beginPath();
+  ctx.roundRect(c2 - l, cy - l, l * 2, l * 2, 5 * u);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(c2, cy, 4.2 * u, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(c2 + 5 * u, cy - 5 * u, 1.4 * u, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 /** Escreve texto com **negrito** centralizado na caixa, com rotação opcional. */
@@ -259,7 +312,6 @@ function porZonas(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, z: Zona, ite
   const fam = cfg.nome.fonte;
   const nomeTxt = cfg.nome.maiusculo ? item.nome.toUpperCase() : item.nome;
   const alinhar = grande ? 'center' : 'left';
-  const xDe = (r: Rect) => (alinhar === 'center' ? r.x + r.w / 2 : r.x);
   const out: Partes = {};
   // texto dentro da caixa: quebra na largura e diminui até caber na altura
   const caber = (texto: string, r: Rect, tam: number, peso: number, familia: string, entre: number) => {
@@ -272,10 +324,10 @@ function porZonas(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, z: Zona, ite
     return m;
   };
   if (z.foto) out.foto = foto(ctx, img, z.foto, aj.foto);
-  if (z.nome) out.nome = bloco(ctx, caber(nomeTxt, z.nome, (grande ? 46 : 15) * k, grande ? 700 : 800, fam, 1.12), xDe(z.nome), z.nome.y, { peso: grande ? 700 : 800, familia: fam, cor: cfg.nome.cor, alinhar, entre: 1.12 }, aj.nome);
-  if (z.descricao && item.descricao) out.descricao = bloco(ctx, caber(item.descricao, z.descricao, (grande ? 42 : 14) * k, 400, fam, 1.15), xDe(z.descricao), z.descricao.y, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar }, aj.descricao);
+  if (z.nome) out.nome = blocoNaColuna(ctx, caber(nomeTxt, z.nome, (grande ? 46 : 15) * k, grande ? 700 : 800, fam, 1.12), z.nome, z.nome.y, { peso: grande ? 700 : 800, familia: fam, cor: cfg.nome.cor, alinhar, entre: 1.12 }, aj.nome);
+  if (z.descricao && item.descricao) out.descricao = blocoNaColuna(ctx, caber(item.descricao, z.descricao, (grande ? 42 : 14) * k, 400, fam, 1.15), z.descricao, z.descricao.y, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar }, aj.descricao);
   if (z.preco) out.preco = preco(ctx, z.preco, aj.preco, item, Math.min(z.preco.h / (grande ? 190 : 72), z.preco.w / (grande ? 380 : 175)), grande, cfg);
-  if (z.obs && item.observacao) out.obs = bloco(ctx, caber(item.observacao, z.obs, (grande ? 20 : 11.5) * k, 500, 'Montserrat', 1.15), xDe(z.obs), z.obs.y, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar }, aj.obs);
+  if (z.obs && item.observacao) out.obs = blocoNaColuna(ctx, caber(item.observacao, z.obs, (grande ? 20 : 11.5) * k, 500, 'Montserrat', 1.15), z.obs, z.obs.y, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar }, aj.obs);
   return out;
 }
 
@@ -326,7 +378,7 @@ function umProduto(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, cel: Rect, 
   const aj = normalizarAjuste(item.ajuste);
   const k = cel.w / 820;
   const larg = cel.w * 0.92;
-  const cx = cel.x + cel.w / 2;
+  const col = { x: cel.x + (cel.w - larg) / 2, w: larg };
   const fam = cfg.nome.fonte;
   const nomeTxt = cfg.nome.maiusculo ? item.nome.toUpperCase() : item.nome;
   const y0 = cel.y + 30 * k;
@@ -336,13 +388,13 @@ function umProduto(ctx: CanvasRenderingContext2D, cfg: LayoutConfig, cel: Rect, 
   const topoFoto = yDesc + mDesc.altura + 36 * k;
   const out: Partes = {};
   out.foto = foto(ctx, img, { x: cel.x, y: topoFoto, w: cel.w * 0.8, h: cel.y + cel.h - topoFoto - 20 * k }, aj.foto);
-  out.nome = bloco(ctx, mNome, cx, y0, { peso: 700, familia: fam, cor: cfg.nome.cor, alinhar: 'center' }, aj.nome);
-  out.descricao = bloco(ctx, mDesc, cx, yDesc, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'center' }, aj.descricao);
+  out.nome = blocoNaColuna(ctx, mNome, col, y0, { peso: 700, familia: fam, cor: cfg.nome.cor, alinhar: 'center' }, aj.nome);
+  out.descricao = blocoNaColuna(ctx, mDesc, col, yDesc, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'center' }, aj.descricao);
   const tag = { x: cel.x + cel.w - 380 * k, y: cel.y + cel.h - 200 * k, w: 380 * k, h: 190 * k };
   out.preco = preco(ctx, tag, aj.preco, item, k, true, cfg);
   if (item.observacao) {
     const mObs = medir(ctx, item.observacao, cel.w * 0.6, 20 * k, 500, 'Montserrat', 2);
-    out.obs = bloco(ctx, mObs, tag.x + tag.w, tag.y + tag.h + 8 * k, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar: 'right' }, aj.obs);
+    out.obs = blocoNaColuna(ctx, mObs, { x: tag.x + tag.w - cel.w * 0.6, w: cel.w * 0.6 }, tag.y + tag.h + 8 * k, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar: 'right' }, aj.obs);
   }
   return out;
 }
@@ -379,8 +431,8 @@ function produtoNaGrade(
     const mNome = medir(ctx, nomeTxt, largTexto, 15 * k, 800, fam, 3, 1.12);
     const mDesc = medir(ctx, item.descricao, largTexto, 14 * k, 400, fam, 2);
     out.foto = foto(ctx, img, caixaFoto, aj.foto);
-    out.nome = bloco(ctx, mNome, x, yBaixo, { peso: 800, familia: fam, cor: cfg.nome.cor, alinhar: 'left', entre: 1.12 }, aj.nome);
-    out.descricao = bloco(ctx, mDesc, x, yBaixo + mNome.altura, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'left' }, aj.descricao);
+    out.nome = blocoNaColuna(ctx, mNome, { x, w: largTexto }, yBaixo, { peso: 800, familia: fam, cor: cfg.nome.cor, alinhar: 'left', entre: 1.12 }, aj.nome);
+    out.descricao = blocoNaColuna(ctx, mDesc, { x, w: largTexto }, yBaixo + mNome.altura, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'left' }, aj.descricao);
   } else {
     const largFoto = cel.w * 0.44;
     const caixaFoto = { x: cel.x + pad, y: cel.y + pad, w: largFoto, h: cel.h - pad * 2 };
@@ -393,13 +445,13 @@ function produtoNaGrade(
     const y = cel.y + (cel.h - total) / 2;
     tag = { x, y: y + mNome.altura + mDesc.altura + gap, w: largTexto, h: tagH };
     out.foto = foto(ctx, img, caixaFoto, aj.foto);
-    out.nome = bloco(ctx, mNome, x, y, { peso: 800, familia: fam, cor: cfg.nome.cor, alinhar: 'left', entre: 1.12 }, aj.nome);
-    out.descricao = bloco(ctx, mDesc, x, y + mNome.altura, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'left' }, aj.descricao);
+    out.nome = blocoNaColuna(ctx, mNome, { x, w: largTexto }, y, { peso: 800, familia: fam, cor: cfg.nome.cor, alinhar: 'left', entre: 1.12 }, aj.nome);
+    out.descricao = blocoNaColuna(ctx, mDesc, { x, w: largTexto }, y + mNome.altura, { peso: 400, familia: fam, cor: cfg.descricaoCor, alinhar: 'left' }, aj.descricao);
   }
   out.preco = preco(ctx, tag, aj.preco, item, k, false, cfg);
   if (item.observacao) {
     const mObs = medir(ctx, item.observacao, tag.w * 1.3, 11.5 * k, 500, 'Montserrat', 2);
-    out.obs = bloco(ctx, mObs, tag.x, tag.y + tag.h + 4 * k, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar: 'left' }, aj.obs);
+    out.obs = blocoNaColuna(ctx, mObs, tag, tag.y + tag.h + 4 * k, { peso: 500, familia: 'Montserrat', cor: cfg.descricaoCor, alinhar: 'left' }, aj.obs);
   }
   return out;
 }
@@ -424,6 +476,8 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
     const lh = d.logo.naturalHeight * s;
     ctx.drawImage(d.logo, l.x + (l.w - lw) / 2, l.y + (l.h - lh) / 2, lw, lh);
   }
+
+  if (cfg.instagram) blocoInstagram(ctx, cfg.instagram);
 
   if (cfg.validade && d.validade.trim()) {
     const v = cfg.validade;
@@ -455,7 +509,7 @@ export function desenharArte(canvas: HTMLCanvasElement, d: DadosRender, escalaSa
   } else if (d.mostrarGuias) {
     camada = 'medir';
     const originais = d.itens;
-    d.itens = originais.map((i) => ({ ...i, ajuste: ajusteZero() }));
+    d.itens = originais.map((i) => ({ ...i, ajuste: zerarPosicoes(i.ajuste) }));
     const padrao = passada();
     d.itens = originais;
     camada = 'textos';
@@ -548,4 +602,10 @@ export function luminancia(fundo: HTMLImageElement, r: Rect, largura: number, al
   let soma = 0;
   for (let i = 0; i < px.length; i += 4) soma += (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255;
   return soma / (px.length / 4);
+}
+
+/** Alinhamento que o texto usa quando nada foi escolhido (para marcar o botão certo). */
+export function alinhamentoPadrao(parte: Parte, n: number, comGuias: boolean): Alinhamento {
+  if (n !== 1) return 'left';
+  return parte === 'obs' && !comGuias ? 'right' : 'center';
 }
